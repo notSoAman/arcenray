@@ -3,10 +3,20 @@ import type { Database } from "./database.types.ts";
 import {
   multipartCreateSchema,
   multipartSignSchema,
+  noticeCommentSchema,
+  noticeInquirySchema,
   eventSchema,
   filmDraftSchema,
   messageSchema,
   profileInputSchema,
+  projectNoticeSchema,
+  roomAssetSchema,
+  roomMessageSchema,
+  roomPhaseSchema,
+  roomScriptNoteSchema,
+  roomStoryboardShotSchema,
+  roomTaskSchema,
+  roomTimecodeNoteSchema,
   searchSchema,
   uploadSchema,
   uuidSchema,
@@ -14,8 +24,17 @@ import {
 import type {
   MultipartCreateInput,
   MultipartSignInput,
+  NoticeCommentInput,
+  NoticeInquiryInput,
   FilmDraft,
   ProfileInput,
+  ProjectNoticeInput,
+  RoomAssetInput,
+  RoomMessageInput,
+  RoomScriptNoteInput,
+  RoomStoryboardShotInput,
+  RoomTaskInput,
+  RoomTimecodeNoteInput,
   SearchInput,
   UploadInput,
 } from "./contracts.ts";
@@ -288,5 +307,278 @@ export function createArcenrayClient(supabase: SupabaseClient<Database>) {
       supabase.functions.invoke("index-entity", {
         body: { kind, id: uuidSchema.parse(id) },
       }),
+    board: {
+      list: (filter?: { workMode?: "remote" | "hybrid" | "on_set"; limit?: number }) => {
+        let q = supabase
+          .from("project_notices")
+          .select("*")
+          .eq("status", "open")
+          .order("created_at", { ascending: false })
+          .limit(Math.min(50, Math.max(1, filter?.limit ?? 30)));
+        if (filter?.workMode) q = q.eq("work_mode", filter.workMode);
+        return q;
+      },
+      get: (id: string) =>
+        supabase
+          .from("project_notices")
+          .select("*")
+          .eq("id", uuidSchema.parse(id))
+          .maybeSingle(),
+      async create(input: ProjectNoticeInput) {
+        const parsed = projectNoticeSchema.parse(input);
+        return supabase
+          .from("project_notices")
+          .insert({
+            ...parsed,
+            location_city: parsed.location_city ?? null,
+            owner_id: await userId(),
+          })
+          .select()
+          .single();
+      },
+      update: (
+        id: string,
+        patch: Partial<ProjectNoticeInput> & { status?: "open" | "closed" },
+      ) =>
+        supabase
+          .from("project_notices")
+          .update(patch)
+          .eq("id", uuidSchema.parse(id))
+          .select()
+          .single(),
+      toggleSpark: (noticeId: string) =>
+        supabase.rpc("toggle_notice_spark", {
+          p_notice_id: uuidSchema.parse(noticeId),
+        }),
+      comments: {
+        list: (noticeId: string) =>
+          supabase
+            .from("notice_comments")
+            .select("*")
+            .eq("notice_id", uuidSchema.parse(noticeId))
+            .order("created_at", { ascending: true }),
+        async create(input: NoticeCommentInput) {
+          const parsed = noticeCommentSchema.parse(input);
+          return supabase
+            .from("notice_comments")
+            .insert({
+              notice_id: parsed.notice_id,
+              parent_id: parsed.parent_id ?? null,
+              body: parsed.body,
+              author_id: await userId(),
+            })
+            .select()
+            .single();
+        },
+      },
+      inquiries: {
+        listForNotice: (noticeId: string) =>
+          supabase
+            .from("notice_inquiries")
+            .select("*")
+            .eq("notice_id", uuidSchema.parse(noticeId))
+            .order("created_at", { ascending: false }),
+        async mine(noticeId: string) {
+          const me = await viewerId();
+          if (!me) return { data: null, error: null };
+          return supabase
+            .from("notice_inquiries")
+            .select("*")
+            .eq("notice_id", uuidSchema.parse(noticeId))
+            .eq("applicant_id", me)
+            .maybeSingle();
+        },
+        submit: (input: NoticeInquiryInput) => {
+          const parsed = noticeInquirySchema.parse(input);
+          return supabase.rpc("submit_notice_inquiry", {
+            p_notice_id: parsed.notice_id,
+            p_role: parsed.role,
+            p_work_mode: parsed.work_mode,
+            p_attached_film_ids: parsed.attached_film_ids,
+            p_note: parsed.note,
+          });
+        },
+        review: (
+          inquiryId: string,
+          decision: "shortlisted" | "admitted" | "passed",
+        ) =>
+          supabase.rpc("review_notice_inquiry", {
+            p_inquiry_id: uuidSchema.parse(inquiryId),
+            p_decision: decision,
+          }),
+      },
+      ensureRoom: (noticeId: string) =>
+        supabase.rpc("ensure_notice_room", {
+          p_notice_id: uuidSchema.parse(noticeId),
+        }),
+    },
+    rooms: {
+      listMine: () =>
+        supabase
+          .from("project_rooms")
+          .select("*")
+          .order("updated_at", { ascending: false }),
+      get: (roomId: string) =>
+        supabase
+          .from("project_rooms")
+          .select("*")
+          .eq("id", uuidSchema.parse(roomId))
+          .maybeSingle(),
+      update: (
+        roomId: string,
+        patch: {
+          phase?: "pre_prod" | "shoot" | "post" | "wrap";
+          script_version?: string;
+          script_text?: string;
+          huddle_url?: string | null;
+        },
+      ) => {
+        if (patch.phase) roomPhaseSchema.parse(patch.phase);
+        return supabase
+          .from("project_rooms")
+          .update({ ...patch, updated_at: new Date().toISOString() })
+          .eq("id", uuidSchema.parse(roomId))
+          .select()
+          .single();
+      },
+      members: (roomId: string) =>
+        supabase
+          .from("room_members")
+          .select("*")
+          .eq("room_id", uuidSchema.parse(roomId))
+          .order("joined_at", { ascending: true }),
+      messages: {
+        list: (
+          roomId: string,
+          channel?: "general" | "camera-lighting" | "sound-score" | "post-edit",
+        ) => {
+          let q = supabase
+            .from("room_messages")
+            .select("*")
+            .eq("room_id", uuidSchema.parse(roomId))
+            .order("created_at", { ascending: true });
+          if (channel) q = q.eq("channel", channel);
+          return q;
+        },
+        async send(input: RoomMessageInput) {
+          const parsed = roomMessageSchema.parse(input);
+          return supabase
+            .from("room_messages")
+            .insert({
+              ...parsed,
+              sender_id: await userId(),
+              is_system: false,
+            })
+            .select()
+            .single();
+        },
+      },
+      tasks: {
+        list: (roomId: string) =>
+          supabase
+            .from("room_tasks")
+            .select("*")
+            .eq("room_id", uuidSchema.parse(roomId))
+            .order("created_at", { ascending: true }),
+        async create(input: RoomTaskInput) {
+          const parsed = roomTaskSchema.parse(input);
+          return supabase
+            .from("room_tasks")
+            .insert({ ...parsed, created_by: await userId() })
+            .select()
+            .single();
+        },
+        updateStatus: (
+          taskId: string,
+          status: "todo" | "in_progress" | "locked",
+        ) =>
+          supabase
+            .from("room_tasks")
+            .update({ status, updated_at: new Date().toISOString() })
+            .eq("id", uuidSchema.parse(taskId))
+            .select()
+            .single(),
+      },
+      shots: {
+        list: (roomId: string) =>
+          supabase
+            .from("room_storyboard_shots")
+            .select("*")
+            .eq("room_id", uuidSchema.parse(roomId))
+            .order("sort_order", { ascending: true })
+            .order("created_at", { ascending: true }),
+        create: (input: RoomStoryboardShotInput) =>
+          supabase
+            .from("room_storyboard_shots")
+            .insert(roomStoryboardShotSchema.parse(input))
+            .select()
+            .single(),
+        updateStatus: (
+          shotId: string,
+          status: "planned" | "shot" | "approved",
+        ) =>
+          supabase
+            .from("room_storyboard_shots")
+            .update({ status })
+            .eq("id", uuidSchema.parse(shotId))
+            .select()
+            .single(),
+      },
+      assets: {
+        list: (roomId: string) =>
+          supabase
+            .from("room_assets")
+            .select("*")
+            .eq("room_id", uuidSchema.parse(roomId))
+            .order("created_at", { ascending: false }),
+        async create(input: RoomAssetInput) {
+          const parsed = roomAssetSchema.parse(input);
+          return supabase
+            .from("room_assets")
+            .insert({ ...parsed, uploaded_by: await userId() })
+            .select()
+            .single();
+        },
+      },
+      timecodeNotes: {
+        list: (roomId: string) =>
+          supabase
+            .from("room_timecode_notes")
+            .select("*")
+            .eq("room_id", uuidSchema.parse(roomId))
+            .order("timecode_seconds", { ascending: true })
+            .order("created_at", { ascending: true }),
+        async create(input: RoomTimecodeNoteInput) {
+          const parsed = roomTimecodeNoteSchema.parse(input);
+          return supabase
+            .from("room_timecode_notes")
+            .insert({
+              room_id: parsed.room_id,
+              asset_id: parsed.asset_id ?? null,
+              timecode_seconds: parsed.timecode_seconds,
+              body: parsed.body,
+              author_id: await userId(),
+            })
+            .select()
+            .single();
+        },
+      },
+      scriptNotes: {
+        list: (roomId: string) =>
+          supabase
+            .from("room_script_notes")
+            .select("*")
+            .eq("room_id", uuidSchema.parse(roomId))
+            .order("created_at", { ascending: true }),
+        async create(input: RoomScriptNoteInput) {
+          const parsed = roomScriptNoteSchema.parse(input);
+          return supabase
+            .from("room_script_notes")
+            .insert({ ...parsed, author_id: await userId() })
+            .select()
+            .single();
+        },
+      },
+    },
   };
 }

@@ -1,0 +1,2064 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  assetCategories,
+  roomAssetSchema,
+  roomChannels,
+  roomMessageSchema,
+  roomPhases,
+  roomScriptNoteSchema,
+  roomStoryboardShotSchema,
+  roomTaskSchema,
+  roomTimecodeNoteSchema,
+  safeHttpsUrl,
+  uuidSchema,
+  type Database,
+} from "@repo/shared";
+import { Gate, useSession } from "../../src/session";
+import { Avatar } from "../../src/visuals";
+import { IconCheck, IconClose, IconPlus, IconSend } from "../../src/icons";
+import {
+  Busy,
+  Button,
+  DetailScreen,
+  Field,
+  IconButton,
+  Kicker,
+  Muted,
+  Notice,
+  Pill,
+  SectionTitle,
+  StatePanel,
+  haptic,
+  useResource,
+} from "../../src/ui";
+import { colors, fonts, radius, typography } from "../../src/theme";
+
+type RoomRow = Database["public"]["Tables"]["project_rooms"]["Row"];
+type MemberRow = Database["public"]["Tables"]["room_members"]["Row"];
+type MessageRow = Database["public"]["Tables"]["room_messages"]["Row"];
+type TaskRow = Database["public"]["Tables"]["room_tasks"]["Row"];
+type ShotRow = Database["public"]["Tables"]["room_storyboard_shots"]["Row"];
+type AssetRow = Database["public"]["Tables"]["room_assets"]["Row"];
+type TimecodeNoteRow = Database["public"]["Tables"]["room_timecode_notes"]["Row"];
+type ScriptNoteRow = Database["public"]["Tables"]["room_script_notes"]["Row"];
+
+type RoomTab = "overview" | "script" | "dailies" | "chat" | "tasks" | "vault";
+type RoomPhase = (typeof roomPhases)[number];
+type RoomChannel = (typeof roomChannels)[number];
+type AssetCategory = (typeof assetCategories)[number];
+
+type ProfileStub = {
+  id: string;
+  full_name: string;
+  handle: string;
+  profile_pic_key: string | null;
+};
+
+const roomTabs: readonly { key: RoomTab; label: string }[] = [
+  { key: "overview", label: "Overview" },
+  { key: "script", label: "Script" },
+  { key: "dailies", label: "Cuts" },
+  { key: "chat", label: "Chat" },
+  { key: "tasks", label: "Checklist" },
+  { key: "vault", label: "Files" },
+];
+
+const phaseLabels: Record<RoomPhase, string> = {
+  pre_prod: "Prep",
+  shoot: "Shoot",
+  post: "Edit",
+  wrap: "Wrap",
+};
+
+const channelLabels: Record<RoomChannel, string> = {
+  general: "General",
+  "camera-lighting": "Camera & Light",
+  "sound-score": "Sound & Music",
+  "post-edit": "Edit & Color",
+};
+
+const categoryLabels: Record<AssetCategory, string> = {
+  script: "Script",
+  audio: "Audio",
+  camera: "Camera",
+  dailies: "Cuts",
+  docs: "Docs",
+};
+
+const taskDepartments = ["General", "Camera", "Sound", "Edit", "Art"] as const;
+
+function OutlinedChip({
+  label,
+  tone = "neutral",
+}: {
+  label: string;
+  tone?: "neutral" | "open" | "filled";
+}) {
+  const borderColor =
+    tone === "open"
+      ? "rgba(232,82,122,0.40)"
+      : tone === "filled"
+        ? "rgba(198,215,155,0.30)"
+        : colors.line;
+  const color =
+    tone === "open" ? colors.pink : tone === "filled" ? colors.lime : colors.chead;
+  return (
+    <View
+      style={{
+        minHeight: 28,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: radius.tag,
+        borderWidth: 1,
+        borderColor,
+        justifyContent: "center",
+      }}
+    >
+      <Text style={{ color, fontFamily: fonts.medium, fontSize: 12, lineHeight: 16 }}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+function formatTimecode(totalSeconds: number) {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  const mm = String(mins).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function parseTimecodeInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number(trimmed);
+    return Number.isInteger(n) && n >= 0 && n <= 86400 ? n : null;
+  }
+  const parts = trimmed.split(":");
+  if (parts.length === 2 || parts.length === 3) {
+    if (!parts.every((p) => /^\d{1,2}$/.test(p))) return null;
+    const nums = parts.map(Number);
+    if (parts.length === 2) {
+      const [m, s] = nums as [number, number];
+      if (s >= 60) return null;
+      const total = m * 60 + s;
+      return total <= 86400 ? total : null;
+    }
+    const [h, m, s] = nums as [number, number, number];
+    if (m >= 60 || s >= 60) return null;
+    const total = h * 3600 + m * 60 + s;
+    return total <= 86400 ? total : null;
+  }
+  return null;
+}
+
+function nextTaskStatus(status: string): "todo" | "in_progress" | "locked" {
+  if (status === "todo") return "in_progress";
+  if (status === "in_progress") return "locked";
+  return "todo";
+}
+
+function taskStatusLabel(status: string) {
+  if (status === "in_progress") return "In progress";
+  if (status === "locked") return "Done";
+  return "To do";
+}
+
+function nextShotStatus(status: string): "planned" | "shot" | "approved" {
+  if (status === "planned") return "shot";
+  if (status === "shot") return "approved";
+  return "planned";
+}
+
+function shotStatusLabel(status: string) {
+  if (status === "shot") return "Shot";
+  if (status === "approved") return "Approved";
+  return "Planned";
+}
+
+function formatTime(value: string) {
+  return new Date(value).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function RoomContent() {
+  const { id: raw } = useLocalSearchParams<{ id: string }>();
+  const roomId = useMemo(() => {
+    const parsed = uuidSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  }, [raw]);
+  const { api, me } = useSession();
+  const meId = me!.id;
+  const insets = useSafeAreaInsets();
+
+  const [activeTab, setActiveTab] = useState<RoomTab>("overview");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  // Overview huddle edit modal
+  const [huddleOpen, setHuddleOpen] = useState(false);
+  const [huddleInput, setHuddleInput] = useState("");
+  const [huddleError, setHuddleError] = useState<string | null>(null);
+
+  // Script edit modal + margin note + shotlist
+  const [scriptOpen, setScriptOpen] = useState(false);
+  const [scriptTextInput, setScriptTextInput] = useState("");
+  const [scriptVersionInput, setScriptVersionInput] = useState("v1.0");
+  const [scriptError, setScriptError] = useState<string | null>(null);
+
+  const [sceneHeading, setSceneHeading] = useState("");
+  const [marginBody, setMarginBody] = useState("");
+  const [shotOpen, setShotOpen] = useState(false);
+  const [shotCode, setShotCode] = useState("");
+  const [shotLens, setShotLens] = useState("");
+  const [shotMovement, setShotMovement] = useState("");
+  const [shotAudioCue, setShotAudioCue] = useState("");
+  const [shotError, setShotError] = useState<string | null>(null);
+
+  // Dailies timecode note form
+  const [tcAssetId, setTcAssetId] = useState<string | null>(null);
+  const [tcInput, setTcInput] = useState("00:15");
+  const [tcBody, setTcBody] = useState("");
+
+  // Chat state + realtime
+  const [activeChannel, setActiveChannel] = useState<RoomChannel>("general");
+  const [realtimeMessages, setRealtimeMessages] = useState<MessageRow[]>([]);
+  const [live, setLive] = useState(false);
+  const [chatText, setChatText] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
+  const chatListRef = useRef<FlatList<MessageRow>>(null);
+
+  // Tasks form
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskDept, setTaskDept] = useState<string>("Production");
+
+  // Vault filter + add modal
+  const [vaultFilter, setVaultFilter] = useState<"all" | AssetCategory>("all");
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [assetName, setAssetName] = useState("");
+  const [assetCategory, setAssetCategory] = useState<AssetCategory>("docs");
+  const [assetVersion, setAssetVersion] = useState("v1.0");
+  const [assetUrl, setAssetUrl] = useState("");
+  const [assetNotes, setAssetNotes] = useState("");
+  const [assetError, setAssetError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!api || !roomId) return null;
+    const roomRes = await api.rooms.get(roomId);
+    if (roomRes.error) throw roomRes.error;
+    const room = roomRes.data as RoomRow | null;
+    if (!room) return null;
+
+    const [membersRes, messagesRes, tasksRes, shotsRes, assetsRes, tcRes, scriptNotesRes] =
+      await Promise.all([
+        api.rooms.members(roomId),
+        api.rooms.messages.list(roomId),
+        api.rooms.tasks.list(roomId),
+        api.rooms.shots.list(roomId),
+        api.rooms.assets.list(roomId),
+        api.rooms.timecodeNotes.list(roomId),
+        api.rooms.scriptNotes.list(roomId),
+      ]);
+
+    if (
+      membersRes.error ||
+      messagesRes.error ||
+      tasksRes.error ||
+      shotsRes.error ||
+      assetsRes.error ||
+      tcRes.error ||
+      scriptNotesRes.error
+    ) {
+      throw (
+        membersRes.error ??
+        messagesRes.error ??
+        tasksRes.error ??
+        shotsRes.error ??
+        assetsRes.error ??
+        tcRes.error ??
+        scriptNotesRes.error
+      );
+    }
+
+    const members = (membersRes.data ?? []) as MemberRow[];
+    const messages = (messagesRes.data ?? []) as MessageRow[];
+    const tasks = (tasksRes.data ?? []) as TaskRow[];
+    const shots = (shotsRes.data ?? []) as ShotRow[];
+    const assets = (assetsRes.data ?? []) as AssetRow[];
+    const timecodeNotes = (tcRes.data ?? []) as TimecodeNoteRow[];
+    const scriptNotes = (scriptNotesRes.data ?? []) as ScriptNoteRow[];
+
+    const profileIds = [
+      ...new Set([
+        room.owner_id,
+        ...members.map((m) => m.profile_id),
+        ...messages.map((m) => m.sender_id),
+        ...tasks.map((t) => t.created_by),
+        ...assets.map((a) => a.uploaded_by),
+        ...timecodeNotes.map((n) => n.author_id),
+        ...scriptNotes.map((n) => n.author_id),
+      ]),
+    ];
+
+    const profilesRes = profileIds.length
+      ? await api.supabase
+          .from("profiles")
+          .select("id,full_name,handle,profile_pic_key")
+          .in("id", profileIds)
+      : { data: [], error: null };
+
+    if (profilesRes.error) throw profilesRes.error;
+
+    return {
+      room,
+      isOwner: room.owner_id === meId,
+      members,
+      messages,
+      tasks,
+      shots,
+      assets,
+      timecodeNotes,
+      scriptNotes,
+      profiles: new Map<string, ProfileStub>(
+        ((profilesRes.data ?? []) as ProfileStub[]).map((p) => [p.id, p]),
+      ),
+    };
+  }, [api, meId, roomId]);
+
+  const r = useResource(load);
+  const d = r.data;
+
+  // Realtime subscription on room_messages
+  useEffect(() => {
+    if (!api || !roomId || !d?.room) return;
+    const channel = api.supabase
+      .channel(`room-messages:${roomId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "room_messages",
+          filter: `room_id=eq.${roomId}`,
+        },
+        (payload) => {
+          const row = payload.new as MessageRow;
+          setRealtimeMessages((prev) =>
+            prev.some((m) => m.id === row.id) ? prev : [...prev, row],
+          );
+        },
+      )
+      .subscribe((status) => {
+        setLive(status === "SUBSCRIBED");
+      });
+    return () => {
+      setLive(false);
+      void api.supabase.removeChannel(channel);
+    };
+  }, [api, d?.room, roomId]);
+
+  const mergedMessages = useMemo(() => {
+    const base = d?.messages ?? [];
+    const seen = new Set(base.map((m) => m.id));
+    const combined = [...base];
+    for (const msg of realtimeMessages) {
+      if (!seen.has(msg.id)) {
+        seen.add(msg.id);
+        combined.push(msg);
+      }
+    }
+    return combined
+      .filter((m) => m.channel === activeChannel)
+      .sort(
+        (a, b) =>
+          a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
+      );
+  }, [activeChannel, d?.messages, realtimeMessages]);
+
+  async function openExternalUrl(url: string | null | undefined) {
+    const safe = safeHttpsUrl(url);
+    if (!safe) {
+      setActionError("Only https:// links can be opened.");
+      return;
+    }
+    try {
+      await Linking.openURL(safe);
+    } catch {
+      setActionError("Could not open this link on your device.");
+    }
+  }
+
+  async function switchPhase(phase: RoomPhase) {
+    if (!d || !api || !d.isOwner || busyKey) return;
+    if (d.room.phase === phase) return;
+    setActionError(null);
+    setBusyKey(`phase:${phase}`);
+    try {
+      const res = await api.rooms.update(d.room.id, { phase });
+      if (res.error) throw res.error;
+      haptic("light");
+      r.reload();
+    } catch {
+      setActionError("Could not update production phase.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function saveHuddle() {
+    if (!d || !api || busyKey) return;
+    setHuddleError(null);
+    const trimmed = huddleInput.trim();
+    if (trimmed && !/^https:\/\//i.test(trimmed)) {
+      setHuddleError("Call link must start with https://");
+      return;
+    }
+    setBusyKey("huddle");
+    try {
+      const res = await api.rooms.update(d.room.id, {
+        huddle_url: trimmed || null,
+      });
+      if (res.error) throw res.error;
+      haptic("success");
+      setHuddleOpen(false);
+      r.reload();
+    } catch {
+      setHuddleError("Could not save call link.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function saveScript() {
+    if (!d || !api || busyKey) return;
+    setScriptError(null);
+    const version = scriptVersionInput.trim() || "v1.0";
+    if (version.length > 40) {
+      setScriptError("Version label must be 40 characters or fewer.");
+      return;
+    }
+    setBusyKey("script");
+    try {
+      const res = await api.rooms.update(d.room.id, {
+        script_version: version,
+        script_text: scriptTextInput,
+      });
+      if (res.error) throw res.error;
+      haptic("success");
+      setScriptOpen(false);
+      r.reload();
+    } catch {
+      setScriptError("Could not save screenplay changes.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function addScriptNote() {
+    if (!d || !api || busyKey) return;
+    setActionError(null);
+    const parsed = roomScriptNoteSchema.safeParse({
+      room_id: d.room.id,
+      scene_heading: sceneHeading,
+      body: marginBody,
+    });
+    if (!parsed.success) {
+      setActionError(
+        parsed.error.issues[0]?.message ?? "Enter a scene heading and note.",
+      );
+      return;
+    }
+    setBusyKey("scriptNote");
+    try {
+      const res = await api.rooms.scriptNotes.create(parsed.data);
+      if (res.error) throw res.error;
+      haptic("success");
+      setSceneHeading("");
+      setMarginBody("");
+      r.reload();
+    } catch {
+      setActionError("Could not add margin note.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function toggleShotStatus(shot: ShotRow) {
+    if (!api || busyKey) return;
+    setActionError(null);
+    setBusyKey(`shot:${shot.id}`);
+    try {
+      const res = await api.rooms.shots.updateStatus(
+        shot.id,
+        nextShotStatus(shot.status),
+      );
+      if (res.error) throw res.error;
+      haptic("light");
+      r.reload();
+    } catch {
+      setActionError("Could not update shot status.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function createShot() {
+    if (!d || !api || busyKey) return;
+    setShotError(null);
+    const parsed = roomStoryboardShotSchema.safeParse({
+      room_id: d.room.id,
+      shot_code: shotCode,
+      lens: shotLens.trim(),
+      movement: shotMovement.trim(),
+      audio_cue: shotAudioCue.trim(),
+    });
+    if (!parsed.success) {
+      setShotError(parsed.error.issues[0]?.message ?? "Enter a shot code.");
+      return;
+    }
+    setBusyKey("createShot");
+    try {
+      const res = await api.rooms.shots.create(parsed.data);
+      if (res.error) throw res.error;
+      haptic("success");
+      setShotOpen(false);
+      setShotCode("");
+      setShotLens("");
+      setShotMovement("");
+      setShotAudioCue("");
+      r.reload();
+    } catch {
+      setShotError("Could not add shot.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function addTimecodeNote() {
+    if (!d || !api || busyKey) return;
+    setActionError(null);
+    const seconds = parseTimecodeInput(tcInput);
+    if (seconds === null) {
+      setActionError("Enter a valid timecode like 01:14 or seconds (0-86400).");
+      return;
+    }
+    const parsed = roomTimecodeNoteSchema.safeParse({
+      room_id: d.room.id,
+      asset_id: tcAssetId,
+      timecode_seconds: seconds,
+      body: tcBody,
+    });
+    if (!parsed.success) {
+      setActionError(parsed.error.issues[0]?.message ?? "Write a timecode note.");
+      return;
+    }
+    setBusyKey("tcNote");
+    try {
+      const res = await api.rooms.timecodeNotes.create(parsed.data);
+      if (res.error) throw res.error;
+      haptic("success");
+      setTcBody("");
+      r.reload();
+    } catch {
+      setActionError("Could not pin timecode note.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function sendRoomMessage() {
+    if (!d || !api || chatBusy) return;
+    const trimmed = chatText.trim();
+    if (!trimmed) return;
+    setActionError(null);
+    const parsed = roomMessageSchema.safeParse({
+      room_id: d.room.id,
+      channel: activeChannel,
+      body: trimmed,
+    });
+    if (!parsed.success) {
+      setActionError(parsed.error.issues[0]?.message ?? "Write a message first.");
+      return;
+    }
+    setChatBusy(true);
+    try {
+      const res = await api.rooms.messages.send(parsed.data);
+      if (res.error || !res.data) throw res.error ?? new Error("Send failed");
+      const sent = res.data as MessageRow;
+      setRealtimeMessages((prev) =>
+        prev.some((m) => m.id === sent.id) ? prev : [...prev, sent],
+      );
+      setChatText("");
+      haptic("light");
+    } catch {
+      setActionError("Could not send message. Check your connection and retry.");
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
+  async function createTask() {
+    if (!d || !api || busyKey) return;
+    setActionError(null);
+    const parsed = roomTaskSchema.safeParse({
+      room_id: d.room.id,
+      title: taskTitle,
+      department: taskDept,
+    });
+    if (!parsed.success) {
+      setActionError(parsed.error.issues[0]?.message ?? "Enter a task title.");
+      return;
+    }
+    setBusyKey("createTask");
+    try {
+      const res = await api.rooms.tasks.create(parsed.data);
+      if (res.error) throw res.error;
+      haptic("success");
+      setTaskTitle("");
+      r.reload();
+    } catch {
+      setActionError("Could not add task.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function advanceTask(task: TaskRow) {
+    if (!api || busyKey) return;
+    setActionError(null);
+    setBusyKey(`task:${task.id}`);
+    try {
+      const res = await api.rooms.tasks.updateStatus(
+        task.id,
+        nextTaskStatus(task.status),
+      );
+      if (res.error) throw res.error;
+      haptic("light");
+      r.reload();
+    } catch {
+      setActionError("Could not update task status.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function createVaultAsset() {
+    if (!d || !api || busyKey) return;
+    setAssetError(null);
+    const parsed = roomAssetSchema.safeParse({
+      room_id: d.room.id,
+      name: assetName,
+      category: assetCategory,
+      version_label: assetVersion.trim() || "v1.0",
+      asset_url: assetUrl,
+      notes: assetNotes,
+    });
+    if (!parsed.success) {
+      setAssetError(
+        parsed.error.issues[0]?.message ??
+          "Provide a name and an https:// asset URL.",
+      );
+      return;
+    }
+    setBusyKey("createAsset");
+    try {
+      const res = await api.rooms.assets.create(parsed.data);
+      if (res.error) throw res.error;
+      haptic("success");
+      setVaultOpen(false);
+      setAssetName("");
+      setAssetVersion("v1.0");
+      setAssetUrl("");
+      setAssetNotes("");
+      r.reload();
+    } catch {
+      setAssetError("Could not save asset link.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  const dailiesAssets = (d?.assets ?? []).filter(
+    (a) => a.category === "dailies" || a.category === "audio" || a.category === "camera",
+  );
+  const vaultAssets = (d?.assets ?? []).filter(
+    (a) => vaultFilter === "all" || a.category === vaultFilter,
+  );
+  const assetById = new Map((d?.assets ?? []).map((a) => [a.id, a]));
+
+  return (
+    <DetailScreen
+      title={d ? d.room.title : "Project room"}
+      kicker={
+        d
+          ? `Room · ${phaseLabels[d.room.phase as RoomPhase] ?? d.room.phase}`
+          : "Project room"
+      }
+      scroll={false}
+    >
+      {!roomId ? (
+        <View style={{ padding: 20 }}>
+          <StatePanel
+            error
+            title="Room unavailable"
+            body="This project room link is invalid."
+          >
+            <Button title="Back to projects" onPress={() => router.replace("/board")} />
+          </StatePanel>
+        </View>
+      ) : r.loading ? (
+        <Busy label="Opening project room…" />
+      ) : r.error ? (
+        <View style={{ padding: 20 }}>
+          <Notice message={r.error} retry={r.reload} />
+        </View>
+      ) : !d ? (
+        <View style={{ padding: 20 }}>
+          <StatePanel
+            title="Room unavailable"
+            body="You need to be on the crew or the creator to enter this room."
+          >
+            <Button title="Back to projects" onPress={() => router.replace("/board")} />
+          </StatePanel>
+        </View>
+      ) : (
+        <View style={{ flex: 1 }}>
+          {/* Horizontal scrollable underline tabs */}
+          <View
+            style={{
+              borderBottomWidth: 1,
+              borderBottomColor: "rgba(243,239,233,0.08)",
+            }}
+          >
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              accessibilityRole="tablist"
+              contentContainerStyle={{ paddingHorizontal: 16, gap: 4 }}
+            >
+              {roomTabs.map((tab) => {
+                const on = activeTab === tab.key;
+                return (
+                  <Pressable
+                    key={tab.key}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: on }}
+                    onPress={() => {
+                      haptic();
+                      setActiveTab(tab.key);
+                    }}
+                    style={{
+                      minHeight: 46,
+                      paddingHorizontal: 14,
+                      justifyContent: "center",
+                      borderBottomWidth: 2,
+                      borderBottomColor: on ? colors.ember : "transparent",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: on ? colors.bone : colors.muted,
+                        fontFamily: fonts.bold,
+                        fontSize: 15,
+                      }}
+                    >
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          {actionError ? (
+            <View style={{ paddingHorizontal: 20, paddingTop: 12 }}>
+              <Notice message={actionError} />
+            </View>
+          ) : null}
+
+          {activeTab === "chat" ? (
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === "ios" ? "padding" : undefined}
+              keyboardVerticalOffset={90}
+            >
+              {/* 4 channel pills */}
+              <View style={{ paddingVertical: 12 }}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
+                >
+                  {roomChannels.map((ch) => (
+                    <Pill
+                      key={ch}
+                      label={channelLabels[ch]}
+                      on={activeChannel === ch}
+                      onPress={() => setActiveChannel(ch)}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+
+              <View style={{ paddingHorizontal: 20, paddingBottom: 6 }}>
+                <Kicker color={live ? colors.lime : colors.faint}>
+                  {channelLabels[activeChannel]} · {live ? "Live" : "Connecting"}
+                </Kicker>
+              </View>
+
+              <FlatList
+                ref={chatListRef}
+                data={mergedMessages}
+                keyExtractor={(item) => item.id}
+                style={{ flex: 1 }}
+                contentContainerStyle={{
+                  paddingHorizontal: 20,
+                  paddingVertical: 10,
+                  gap: 10,
+                }}
+                keyboardShouldPersistTaps="handled"
+                onContentSizeChange={() =>
+                  chatListRef.current?.scrollToEnd({ animated: false })
+                }
+                ListEmptyComponent={
+                  <Muted>
+                    No messages in {channelLabels[activeChannel]} yet. Start the thread below.
+                  </Muted>
+                }
+                renderItem={({ item }) => {
+                  if (item.is_system) {
+                    return (
+                      <View
+                        style={{
+                          alignSelf: "center",
+                          paddingHorizontal: 14,
+                          paddingVertical: 8,
+                          borderRadius: radius.pill,
+                          backgroundColor: colors.ink,
+                          borderWidth: 1,
+                          borderColor: colors.lineFaint,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: colors.muted,
+                            fontFamily: fonts.mono,
+                            fontSize: 11,
+                            textAlign: "center",
+                          }}
+                        >
+                          {item.body}
+                        </Text>
+                      </View>
+                    );
+                  }
+                  const mine = item.sender_id === meId;
+                  const sender = d.profiles.get(item.sender_id);
+                  return (
+                    <View
+                      style={{
+                        alignSelf: mine ? "flex-end" : "flex-start",
+                        maxWidth: "85%",
+                        paddingHorizontal: 15,
+                        paddingVertical: 11,
+                        borderRadius: 20,
+                        borderBottomRightRadius: mine ? 6 : 20,
+                        borderBottomLeftRadius: mine ? 20 : 6,
+                        backgroundColor: mine ? colors.bone : colors.graphite,
+                        gap: 4,
+                      }}
+                    >
+                      {!mine && sender ? (
+                        <Text
+                          style={{
+                            color: colors.pink,
+                            fontFamily: fonts.bold,
+                            fontSize: 11,
+                          }}
+                        >
+                          {sender.full_name || `@${sender.handle}`}
+                        </Text>
+                      ) : null}
+                      <Text
+                        selectable
+                        style={{
+                          color: mine ? colors.void : colors.bone,
+                          fontFamily: fonts.regular,
+                          fontSize: 15,
+                          lineHeight: 21,
+                        }}
+                      >
+                        {item.body}
+                      </Text>
+                      <Text
+                        style={{
+                          color: mine ? "rgba(14,15,14,0.55)" : colors.muted,
+                          fontFamily: fonts.regular,
+                          fontSize: 10,
+                        }}
+                      >
+                        {formatTime(item.created_at)}
+                      </Text>
+                    </View>
+                  );
+                }}
+              />
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-end",
+                  gap: 8,
+                  paddingHorizontal: 16,
+                  paddingTop: 10,
+                  paddingBottom: Math.max(insets.bottom, 12),
+                  borderTopWidth: 1,
+                  borderTopColor: colors.lineFaint,
+                  backgroundColor: colors.void,
+                }}
+              >
+                <TextInput
+                  accessibilityLabel={`Message ${channelLabels[activeChannel]}`}
+                  value={chatText}
+                  onChangeText={setChatText}
+                  multiline
+                  maxLength={4000}
+                  placeholder={`Message #${activeChannel}`}
+                  placeholderTextColor={colors.faint}
+                  style={{
+                    flex: 1,
+                    minHeight: 44,
+                    maxHeight: 120,
+                    paddingHorizontal: 16,
+                    paddingVertical: 11,
+                    borderRadius: 22,
+                    backgroundColor: colors.graphite,
+                    color: colors.text,
+                    fontFamily: fonts.regular,
+                    fontSize: 15,
+                  }}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Send room message"
+                  disabled={chatBusy || !chatText.trim()}
+                  onPress={() => void sendRoomMessage()}
+                  style={({ pressed }) => ({
+                    width: 44,
+                    height: 44,
+                    borderRadius: 22,
+                    backgroundColor: chatText.trim() ? colors.ember : colors.graphite,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    opacity: pressed || chatBusy ? 0.7 : 1,
+                  })}
+                >
+                  <IconSend size={17} color={colors.white} />
+                </Pressable>
+              </View>
+            </KeyboardAvoidingView>
+          ) : (
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{
+                padding: 20,
+                paddingBottom: 48 + insets.bottom,
+                gap: 20,
+              }}
+            >
+              {/* OVERVIEW TAB */}
+              {activeTab === "overview" ? (
+                <>
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <Kicker color={colors.orange}>Production overview</Kicker>
+                    <SectionTitle size={24}>{d.room.title}</SectionTitle>
+                    {d.room.synopsis ? (
+                      <Text style={[typography.bodySoft, { color: colors.textSoft }]}>
+                        {d.room.synopsis}
+                      </Text>
+                    ) : null}
+
+                    <View style={{ gap: 8 }}>
+                      <Kicker>Stage</Kicker>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                        {roomPhases.map((phase) => (
+                          <Pill
+                            key={phase}
+                            label={phaseLabels[phase]}
+                            on={d.room.phase === phase}
+                            disabled={!d.isOwner || !!busyKey}
+                            onPress={() => void switchPhase(phase)}
+                          />
+                        ))}
+                      </View>
+                      {!d.isOwner ? (
+                        <Muted>Only the creator can change the stage.</Muted>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  {/* Call link callout */}
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: d.room.huddle_url ? colors.plum : colors.graphite,
+                      gap: 12,
+                    }}
+                  >
+                    <Kicker color={colors.pink}>Call link</Kicker>
+                    {d.room.huddle_url ? (
+                      <>
+                        <Text style={[typography.bodySoft, { color: colors.textSoft }]}>
+                          A call link is saved for this room.
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: colors.chead, fontFamily: fonts.mono, fontSize: 12 }}
+                        >
+                          {d.room.huddle_url}
+                        </Text>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                          <Button
+                            title="Join call"
+                            variant="primary"
+                            size="md"
+                            onPress={() => void openExternalUrl(d.room.huddle_url)}
+                          />
+                          {d.isOwner ? (
+                            <Button
+                              title="Edit link"
+                              variant="ghost"
+                              size="md"
+                              onPress={() => {
+                                setHuddleError(null);
+                                setHuddleInput(d.room.huddle_url ?? "");
+                                setHuddleOpen(true);
+                              }}
+                            />
+                          ) : null}
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        <Muted>No call link yet.</Muted>
+                        {d.isOwner ? (
+                          <Button
+                            title="Add call link"
+                            variant="ghost"
+                            size="md"
+                            onPress={() => {
+                              setHuddleError(null);
+                              setHuddleInput("");
+                              setHuddleOpen(true);
+                            }}
+                          />
+                        ) : null}
+                      </>
+                    )}
+                  </View>
+
+                  {/* Crew */}
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <View style={{ gap: 4 }}>
+                      <Kicker>Crew</Kicker>
+                      <SectionTitle size={20}>
+                        Collaborators ({d.members.length})
+                      </SectionTitle>
+                    </View>
+                    {d.members.map((member) => {
+                      const profile = d.profiles.get(member.profile_id);
+                      return (
+                        <Pressable
+                          key={member.profile_id}
+                          accessibilityRole="link"
+                          disabled={!profile}
+                          onPress={() =>
+                            profile &&
+                            router.push({
+                              pathname: "/u/[handle]",
+                              params: { handle: profile.handle },
+                            })
+                          }
+                          style={({ pressed }) => ({
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 12,
+                            padding: 12,
+                            borderRadius: radius.input,
+                            backgroundColor: colors.ink,
+                            borderWidth: 1,
+                            borderColor: colors.lineFaint,
+                            opacity: pressed ? 0.8 : 1,
+                          })}
+                        >
+                          <Avatar
+                            picKey={profile?.profile_pic_key}
+                            name={profile?.full_name || profile?.handle || "Crew"}
+                            size={40}
+                          />
+                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                            <Text numberOfLines={1} style={{ color: colors.bone, fontFamily: fonts.bold, fontSize: 15 }}>
+                              {profile?.full_name || (profile ? `@${profile.handle}` : "Member")}
+                            </Text>
+                            {profile ? (
+                              <Text numberOfLines={1} style={{ color: colors.muted, fontFamily: fonts.regular, fontSize: 12 }}>
+                                @{profile.handle}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <OutlinedChip
+                            label={member.is_owner ? "Creator" : member.role}
+                            tone={member.is_owner ? "filled" : "neutral"}
+                          />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              ) : null}
+
+              {/* SCRIPT TAB */}
+              {activeTab === "script" ? (
+                <>
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                      <Kicker color={colors.orange}>
+                        Script · {d.room.script_version}
+                      </Kicker>
+                      {d.isOwner ? (
+                        <Button
+                          title="Edit script"
+                          variant="ghost"
+                          size="sm"
+                          onPress={() => {
+                            setScriptError(null);
+                            setScriptVersionInput(d.room.script_version);
+                            setScriptTextInput(d.room.script_text);
+                            setScriptOpen(true);
+                          }}
+                        />
+                      ) : null}
+                    </View>
+                    <View
+                      style={{
+                        padding: 16,
+                        borderRadius: radius.input,
+                        backgroundColor: colors.ink,
+                        borderWidth: 1,
+                        borderColor: colors.lineFaint,
+                      }}
+                    >
+                      {d.room.script_text.trim() ? (
+                        <Text
+                          selectable
+                          style={{
+                            color: colors.textSoft,
+                            fontFamily: fonts.mono,
+                            fontSize: 13,
+                            lineHeight: 20,
+                          }}
+                        >
+                          {d.room.script_text}
+                        </Text>
+                      ) : (
+                        <Muted>No screenplay pages added yet.</Muted>
+                      )}
+                    </View>
+                  </View>
+
+                  {/* Margin notes */}
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <View style={{ gap: 4 }}>
+                      <Kicker color={colors.pink}>Margin notes</Kicker>
+                      <SectionTitle size={20}>
+                        Script notes ({d.scriptNotes.length})
+                      </SectionTitle>
+                    </View>
+
+                    {d.scriptNotes.length === 0 ? (
+                      <Muted>Pin scene-specific notes for the crew below.</Muted>
+                    ) : (
+                      d.scriptNotes.map((note) => {
+                        const author = d.profiles.get(note.author_id);
+                        return (
+                          <View
+                            key={note.id}
+                            style={{
+                              padding: 14,
+                              borderRadius: radius.input,
+                              backgroundColor: colors.ink,
+                              borderWidth: 1,
+                              borderColor: colors.lineFaint,
+                              gap: 6,
+                            }}
+                          >
+                            <Kicker color={colors.orange}>{note.scene_heading}</Kicker>
+                            <Text style={[typography.bodySoft, { color: colors.textSoft }]}>
+                              {note.body}
+                            </Text>
+                            <Text style={{ color: colors.faint, fontFamily: fonts.regular, fontSize: 11 }}>
+                              {author?.full_name || (author ? `@${author.handle}` : "Crew")} ·{" "}
+                              {formatTime(note.created_at)}
+                            </Text>
+                          </View>
+                        );
+                      })
+                    )}
+
+                    <View style={{ gap: 10, paddingTop: 4 }}>
+                      <Field
+                        label="Scene heading"
+                        value={sceneHeading}
+                        onChangeText={setSceneHeading}
+                        maxLength={160}
+                        placeholder="INT. SOUND BOOTH - NIGHT"
+                        style={{ fontFamily: fonts.mono, fontSize: 13 }}
+                      />
+                      <Field
+                        label="Margin note"
+                        value={marginBody}
+                        onChangeText={setMarginBody}
+                        maxLength={1000}
+                        multiline
+                        placeholder="Pacing, lighting, or sound note on this scene"
+                      />
+                      <Button
+                        title="Add margin note"
+                        variant="accent"
+                        size="md"
+                        busy={busyKey === "scriptNote"}
+                        disabled={!!busyKey}
+                        onPress={() => void addScriptNote()}
+                      />
+                    </View>
+                  </View>
+
+                  {/* Shotlist */}
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                      <View style={{ gap: 2 }}>
+                        <Kicker>Storyboard</Kicker>
+                        <SectionTitle size={20}>
+                          Shotlist ({d.shots.length})
+                        </SectionTitle>
+                      </View>
+                      <Button
+                        title="Add shot"
+                        variant="ghost"
+                        size="sm"
+                        icon={<IconPlus size={14} color={colors.white} />}
+                        onPress={() => {
+                          setShotError(null);
+                          setShotOpen(true);
+                        }}
+                      />
+                    </View>
+
+                    {d.shots.length === 0 ? (
+                      <Muted>No shots logged yet. Add shots as coverage is planned.</Muted>
+                    ) : (
+                      d.shots.map((shot) => {
+                        const tone =
+                          shot.status === "approved"
+                            ? "filled"
+                            : shot.status === "shot"
+                              ? "open"
+                              : "neutral";
+                        return (
+                          <View
+                            key={shot.id}
+                            style={{
+                              padding: 14,
+                              borderRadius: radius.input,
+                              backgroundColor: colors.ink,
+                              borderWidth: 1,
+                              borderColor: colors.lineFaint,
+                              gap: 10,
+                            }}
+                          >
+                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                              <Text style={{ color: colors.bone, fontFamily: fonts.monoBold, fontSize: 14 }}>
+                                {shot.shot_code}
+                              </Text>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Advance shot ${shot.shot_code} status`}
+                                disabled={busyKey === `shot:${shot.id}`}
+                                onPress={() => void toggleShotStatus(shot)}
+                                style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+                              >
+                                <OutlinedChip label={shotStatusLabel(shot.status)} tone={tone} />
+                              </Pressable>
+                            </View>
+                            {(shot.lens || shot.movement || shot.audio_cue) ? (
+                              <Text style={{ color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19 }}>
+                                {[shot.lens, shot.movement, shot.audio_cue]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </Text>
+                            ) : null}
+                          </View>
+                        );
+                      })
+                    )}
+                  </View>
+                </>
+              ) : null}
+
+              {/* DAILIES TAB */}
+              {activeTab === "dailies" ? (
+                <>
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <View style={{ gap: 4 }}>
+                      <Kicker color={colors.orange}>Cuts &amp; audio</Kicker>
+                      <SectionTitle size={22}>
+                        Clips &amp; tracks ({dailiesAssets.length})
+                      </SectionTitle>
+                    </View>
+
+                    {dailiesAssets.length === 0 ? (
+                      <Muted>
+                        No cuts, camera, or audio links yet. Add one in Files to review here.
+                      </Muted>
+                    ) : (
+                      dailiesAssets.map((asset) => (
+                        <View
+                          key={asset.id}
+                          style={{
+                            padding: 14,
+                            borderRadius: radius.input,
+                            backgroundColor: colors.ink,
+                            borderWidth: 1,
+                            borderColor: colors.lineFaint,
+                            gap: 10,
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                            <Text style={{ flex: 1, color: colors.bone, fontFamily: fonts.bold, fontSize: 15 }}>
+                              {asset.name}
+                            </Text>
+                            <OutlinedChip
+                              label={`${categoryLabels[asset.category as AssetCategory] ?? asset.category} · ${asset.version_label}`}
+                              tone="neutral"
+                            />
+                          </View>
+                          {asset.notes ? (
+                            <Muted>{asset.notes}</Muted>
+                          ) : null}
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                            <Button
+                              title="Open clip"
+                              variant="primary"
+                              size="sm"
+                              onPress={() => void openExternalUrl(asset.asset_url)}
+                            />
+                            <Button
+                              title={tcAssetId === asset.id ? "Pinning note" : "Target for note"}
+                              variant="ghost"
+                              size="sm"
+                              onPress={() =>
+                                setTcAssetId((prev) => (prev === asset.id ? null : asset.id))
+                              }
+                            />
+                          </View>
+                        </View>
+                      ))
+                    )}
+                  </View>
+
+                  {/* Timecode-pinned notes */}
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <View style={{ gap: 4 }}>
+                      <Kicker color={colors.pink}>Timestamp notes</Kicker>
+                      <SectionTitle size={20}>
+                        Pinned feedback ({d.timecodeNotes.length})
+                      </SectionTitle>
+                    </View>
+
+                    {d.timecodeNotes.length === 0 ? (
+                      <Muted>No timestamp notes yet. Pin a note below.</Muted>
+                    ) : (
+                      d.timecodeNotes.map((note) => {
+                        const author = d.profiles.get(note.author_id);
+                        const linkedAsset = note.asset_id ? assetById.get(note.asset_id) : null;
+                        return (
+                          <View
+                            key={note.id}
+                            style={{
+                              padding: 14,
+                              borderRadius: radius.input,
+                              backgroundColor: colors.ink,
+                              borderWidth: 1,
+                              borderColor: colors.lineFaint,
+                              gap: 8,
+                            }}
+                          >
+                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                              <View
+                                style={{
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 4,
+                                  borderRadius: radius.tag,
+                                  borderWidth: 1,
+                                  borderColor: "rgba(232,82,122,0.40)",
+                                }}
+                              >
+                                <Text style={{ color: colors.pink, fontFamily: fonts.monoBold, fontSize: 12 }}>
+                                  {formatTimecode(note.timecode_seconds)}
+                                </Text>
+                              </View>
+                              {linkedAsset ? (
+                                <Text numberOfLines={1} style={{ flex: 1, color: colors.muted, fontFamily: fonts.medium, fontSize: 12, textAlign: "right" }}>
+                                  {linkedAsset.name}
+                                </Text>
+                              ) : null}
+                            </View>
+                            <Text style={[typography.bodySoft, { color: colors.textSoft }]}>
+                              {note.body}
+                            </Text>
+                            <Text style={{ color: colors.faint, fontFamily: fonts.regular, fontSize: 11 }}>
+                              {author?.full_name || (author ? `@${author.handle}` : "Crew")} ·{" "}
+                              {formatTime(note.created_at)}
+                            </Text>
+                          </View>
+                        );
+                      })
+                    )}
+
+                    <View style={{ gap: 10, paddingTop: 4 }}>
+                      {dailiesAssets.length > 0 ? (
+                        <View style={{ gap: 8 }}>
+                          <Kicker>Target clip (optional)</Kicker>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                            <Pill
+                              label="General"
+                              on={tcAssetId === null}
+                              onPress={() => setTcAssetId(null)}
+                            />
+                            {dailiesAssets.map((asset) => (
+                              <Pill
+                                key={asset.id}
+                                label={asset.name}
+                                on={tcAssetId === asset.id}
+                                onPress={() => setTcAssetId(asset.id)}
+                              />
+                            ))}
+                          </View>
+                        </View>
+                      ) : null}
+
+                      <Field
+                        label="Timecode (MM:SS or seconds)"
+                        value={tcInput}
+                        onChangeText={setTcInput}
+                        placeholder="01:14"
+                        style={{ fontFamily: fonts.mono, fontSize: 14 }}
+                      />
+                      <Field
+                        label="Note"
+                        value={tcBody}
+                        onChangeText={setTcBody}
+                        maxLength={1000}
+                        multiline
+                        placeholder="Trim 12 frames off booth door close"
+                      />
+                      <Button
+                        title="Save timestamp note"
+                        variant="accent"
+                        size="md"
+                        busy={busyKey === "tcNote"}
+                        disabled={!!busyKey}
+                        onPress={() => void addTimecodeNote()}
+                      />
+                    </View>
+                  </View>
+                </>
+              ) : null}
+
+              {/* TASKS TAB */}
+              {activeTab === "tasks" ? (
+                <>
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <View style={{ gap: 4 }}>
+                      <Kicker color={colors.orange}>Checklist</Kicker>
+                      <SectionTitle size={22}>
+                        To-dos ({d.tasks.length})
+                      </SectionTitle>
+                    </View>
+
+                    {d.tasks.length === 0 ? (
+                      <Muted>No to-dos yet. Keep track of what needs doing below.</Muted>
+                    ) : (
+                      d.tasks.map((task) => {
+                        const tone =
+                          task.status === "locked"
+                            ? "filled"
+                            : task.status === "in_progress"
+                              ? "open"
+                              : "neutral";
+                        return (
+                          <View
+                            key={task.id}
+                            style={{
+                              padding: 14,
+                              borderRadius: radius.input,
+                              backgroundColor: colors.ink,
+                              borderWidth: 1,
+                              borderColor: colors.lineFaint,
+                              gap: 10,
+                            }}
+                          >
+                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                              <Kicker color={colors.orange}>{task.department}</Kicker>
+                              <OutlinedChip label={taskStatusLabel(task.status)} tone={tone} />
+                            </View>
+                            <Text style={{ color: colors.bone, fontFamily: fonts.bold, fontSize: 16 }}>
+                              {task.title}
+                            </Text>
+                            <View style={{ flexDirection: "row", justifyContent: "flex-start" }}>
+                              <Button
+                                title={
+                                  task.status === "locked"
+                                    ? "Reopen"
+                                    : task.status === "in_progress"
+                                      ? "Mark done"
+                                      : "Start"
+                                }
+                                variant="ghost"
+                                size="sm"
+                                busy={busyKey === `task:${task.id}`}
+                                disabled={!!busyKey}
+                                icon={
+                                  task.status === "in_progress" ? (
+                                    <IconCheck size={14} color={colors.white} />
+                                  ) : undefined
+                                }
+                                onPress={() => void advanceTask(task)}
+                              />
+                            </View>
+                          </View>
+                        );
+                      })
+                    )}
+                  </View>
+
+                  {/* Add task */}
+                  <View
+                    style={{
+                      padding: 20,
+                      borderRadius: radius.card,
+                      backgroundColor: colors.graphite,
+                      gap: 14,
+                    }}
+                  >
+                    <Kicker color={colors.pink}>Add to-do</Kicker>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                      {taskDepartments.map((dept) => (
+                        <Pill
+                          key={dept}
+                          label={dept}
+                          on={taskDept === dept}
+                          onPress={() => setTaskDept(dept)}
+                        />
+                      ))}
+                    </View>
+                    <Field
+                      label="To-do"
+                      value={taskTitle}
+                      onChangeText={setTaskTitle}
+                      maxLength={200}
+                      placeholder="e.g. Lock sound stems for reel 1"
+                    />
+                    <Button
+                      title="Add to-do"
+                      variant="accent"
+                      size="md"
+                      busy={busyKey === "createTask"}
+                      disabled={!!busyKey}
+                      onPress={() => void createTask()}
+                    />
+                  </View>
+                </>
+              ) : null}
+
+              {/* FILES TAB */}
+              {activeTab === "vault" ? (
+                <>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                    <View style={{ gap: 2 }}>
+                      <Kicker color={colors.orange}>Shared links</Kicker>
+                      <SectionTitle size={22}>Files ({d.assets.length})</SectionTitle>
+                    </View>
+                    <Button
+                      title="Add link"
+                      variant="accent"
+                      size="sm"
+                      icon={<IconPlus size={14} color={colors.white} />}
+                      onPress={() => {
+                        setAssetError(null);
+                        setVaultOpen(true);
+                      }}
+                    />
+                  </View>
+
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    <Pill
+                      label="All"
+                      on={vaultFilter === "all"}
+                      onPress={() => setVaultFilter("all")}
+                    />
+                    {assetCategories.map((cat) => (
+                      <Pill
+                        key={cat}
+                        label={categoryLabels[cat]}
+                        on={vaultFilter === cat}
+                        onPress={() => setVaultFilter(cat)}
+                      />
+                    ))}
+                  </View>
+
+                  {vaultAssets.length === 0 ? (
+                    <StatePanel
+                      title="No files here yet"
+                      body="Share external https:// links to scripts, LUTs, rough cuts, audio tracks, or schedules."
+                    >
+                      <Button
+                        title="Add a link"
+                        onPress={() => {
+                          setAssetError(null);
+                          setVaultOpen(true);
+                        }}
+                      />
+                    </StatePanel>
+                  ) : (
+                    vaultAssets.map((asset) => {
+                      const uploader = d.profiles.get(asset.uploaded_by);
+                      return (
+                        <View
+                          key={asset.id}
+                          style={{
+                            padding: 20,
+                            borderRadius: radius.card,
+                            backgroundColor: colors.graphite,
+                            gap: 12,
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                            <Kicker color={colors.lime}>
+                              {categoryLabels[asset.category as AssetCategory] ?? asset.category}
+                            </Kicker>
+                            <OutlinedChip label={asset.version_label} tone="neutral" />
+                          </View>
+                          <SectionTitle size={20}>{asset.name}</SectionTitle>
+                          {asset.notes ? (
+                            <Text style={[typography.bodySoft, { color: colors.textSoft }]}>
+                              {asset.notes}
+                            </Text>
+                          ) : null}
+                          <View
+                            style={{
+                              padding: 12,
+                              borderRadius: radius.input,
+                              backgroundColor: colors.ink,
+                              borderWidth: 1,
+                              borderColor: colors.lineFaint,
+                              gap: 4,
+                            }}
+                          >
+                            <Text numberOfLines={1} style={{ color: colors.chead, fontFamily: fonts.mono, fontSize: 12 }}>
+                              {asset.asset_url}
+                            </Text>
+                            <Text style={{ color: colors.faint, fontFamily: fonts.regular, fontSize: 11 }}>
+                              Added by {uploader?.full_name || (uploader ? `@${uploader.handle}` : "Crew")}
+                            </Text>
+                          </View>
+                          <Button
+                            title="Open link"
+                            variant="primary"
+                            size="sm"
+                            onPress={() => void openExternalUrl(asset.asset_url)}
+                          />
+                        </View>
+                      );
+                    })
+                  )}
+                </>
+              ) : null}
+            </ScrollView>
+          )}
+        </View>
+      )}
+
+      {/* Huddle URL Modal */}
+      <Modal
+        visible={huddleOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setHuddleOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1, backgroundColor: colors.void }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View
+            style={{
+              paddingTop: insets.top + 12,
+              paddingHorizontal: 20,
+              paddingBottom: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              borderBottomWidth: 1,
+              borderBottomColor: colors.lineFaint,
+            }}
+          >
+            <SectionTitle size={22}>Call link</SectionTitle>
+            <IconButton
+              label="Close modal"
+              glass={false}
+              onPress={() => setHuddleOpen(false)}
+              icon={<IconClose size={20} color={colors.bone} />}
+            />
+          </View>
+          <View style={{ padding: 20, gap: 16 }}>
+            <Notice message={huddleError} />
+            <Field
+              label="Call URL (https://)"
+              value={huddleInput}
+              onChangeText={setHuddleInput}
+              autoCapitalize="none"
+              keyboardType="url"
+              placeholder="https://meet.example.com/your-call"
+              hint="Leave empty to remove the current call link."
+            />
+            <Button
+              title="Save call link"
+              variant="accent"
+              block
+              busy={busyKey === "huddle"}
+              disabled={!!busyKey}
+              onPress={() => void saveHuddle()}
+            />
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Edit Script Modal */}
+      <Modal
+        visible={scriptOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setScriptOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1, backgroundColor: colors.void }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View
+            style={{
+              paddingTop: insets.top + 12,
+              paddingHorizontal: 20,
+              paddingBottom: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              borderBottomWidth: 1,
+              borderBottomColor: colors.lineFaint,
+            }}
+          >
+            <SectionTitle size={22}>Edit screenplay</SectionTitle>
+            <IconButton
+              label="Close modal"
+              glass={false}
+              onPress={() => setScriptOpen(false)}
+              icon={<IconClose size={20} color={colors.bone} />}
+            />
+          </View>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ padding: 20, paddingBottom: 40 + insets.bottom, gap: 16 }}
+          >
+            <Notice message={scriptError} />
+            <Field
+              label="Draft version"
+              value={scriptVersionInput}
+              onChangeText={setScriptVersionInput}
+              maxLength={40}
+              placeholder="v1.1"
+            />
+            <Field
+              label="Screenplay text"
+              value={scriptTextInput}
+              onChangeText={setScriptTextInput}
+              multiline
+              placeholder="INT. ROOM - NIGHT"
+              style={{ fontFamily: fonts.mono, fontSize: 13, lineHeight: 20, minHeight: 240 }}
+            />
+            <Button
+              title="Save script"
+              variant="accent"
+              block
+              busy={busyKey === "script"}
+              disabled={!!busyKey}
+              onPress={() => void saveScript()}
+            />
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Add Shot Modal */}
+      <Modal
+        visible={shotOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setShotOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1, backgroundColor: colors.void }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View
+            style={{
+              paddingTop: insets.top + 12,
+              paddingHorizontal: 20,
+              paddingBottom: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              borderBottomWidth: 1,
+              borderBottomColor: colors.lineFaint,
+            }}
+          >
+            <SectionTitle size={22}>Add storyboard shot</SectionTitle>
+            <IconButton
+              label="Close modal"
+              glass={false}
+              onPress={() => setShotOpen(false)}
+              icon={<IconClose size={20} color={colors.bone} />}
+            />
+          </View>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ padding: 20, paddingBottom: 40 + insets.bottom, gap: 16 }}
+          >
+            <Notice message={shotError} />
+            <Field
+              label="Shot code"
+              value={shotCode}
+              onChangeText={setShotCode}
+              maxLength={40}
+              placeholder="1A"
+            />
+            <Field
+              label="Lens (optional)"
+              value={shotLens}
+              onChangeText={setShotLens}
+              maxLength={80}
+              placeholder="35mm anamorphic"
+            />
+            <Field
+              label="Camera movement (optional)"
+              value={shotMovement}
+              onChangeText={setShotMovement}
+              maxLength={80}
+              placeholder="Slow dolly push"
+            />
+            <Field
+              label="Audio cue (optional)"
+              value={shotAudioCue}
+              onChangeText={setShotAudioCue}
+              maxLength={160}
+              placeholder="Room tone + distant rain"
+            />
+            <Button
+              title="Save shot"
+              variant="accent"
+              block
+              busy={busyKey === "createShot"}
+              disabled={!!busyKey}
+              onPress={() => void createShot()}
+            />
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Add Vault Asset Modal */}
+      <Modal
+        visible={vaultOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setVaultOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1, backgroundColor: colors.void }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View
+            style={{
+              paddingTop: insets.top + 12,
+              paddingHorizontal: 20,
+              paddingBottom: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              borderBottomWidth: 1,
+              borderBottomColor: colors.lineFaint,
+            }}
+          >
+            <SectionTitle size={22}>Add a link</SectionTitle>
+            <IconButton
+              label="Close modal"
+              glass={false}
+              onPress={() => setVaultOpen(false)}
+              icon={<IconClose size={20} color={colors.bone} />}
+            />
+          </View>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ padding: 20, paddingBottom: 40 + insets.bottom, gap: 16 }}
+          >
+            <Notice message={assetError} />
+            <Field
+              label="Asset name"
+              value={assetName}
+              onChangeText={setAssetName}
+              maxLength={180}
+              placeholder="Scene 3 assembly cut"
+            />
+            <View style={{ gap: 8 }}>
+              <Kicker>Category</Kicker>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {assetCategories.map((cat) => (
+                  <Pill
+                    key={cat}
+                    label={categoryLabels[cat]}
+                    on={assetCategory === cat}
+                    onPress={() => setAssetCategory(cat)}
+                  />
+                ))}
+              </View>
+            </View>
+            <Field
+              label="Version label"
+              value={assetVersion}
+              onChangeText={setAssetVersion}
+              maxLength={40}
+              placeholder="v1.0"
+            />
+            <Field
+              label="Link URL (https://)"
+              value={assetUrl}
+              onChangeText={setAssetUrl}
+              maxLength={1000}
+              autoCapitalize="none"
+              keyboardType="url"
+              placeholder="https://drive.example.com/reel-cut"
+            />
+            <Field
+              label="Notes (optional)"
+              value={assetNotes}
+              onChangeText={setAssetNotes}
+              maxLength={1000}
+              multiline
+              placeholder="Codec, password hint, or review context"
+            />
+            <Button
+              title="Save link"
+              variant="accent"
+              block
+              busy={busyKey === "createAsset"}
+              disabled={!!busyKey}
+              onPress={() => void createVaultAsset()}
+            />
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+    </DetailScreen>
+  );
+}
+
+export default function RoomRoute() {
+  return (
+    <Gate>
+      <RoomContent />
+    </Gate>
+  );
+}

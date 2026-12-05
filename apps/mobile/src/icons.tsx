@@ -6,7 +6,7 @@ export function TabIcon({
   color,
   size,
 }: {
-  name: "home" | "loop" | "search" | "chats" | "account";
+  name: "home" | "loop" | "board" | "search" | "chats" | "account";
   color: SvgProps["stroke"];
   size: number;
 }) {
@@ -26,6 +26,12 @@ export function TabIcon({
         <Path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" />
       ) : name === "loop" ? (
         <Path d="M12 12c-2-3-3.5-4.5-5.5-4.5a4.5 4.5 0 0 0 0 9c2 0 3.5-1.5 5.5-4.5s3.5-4.5 5.5-4.5a4.5 4.5 0 0 1 0 9c-2 0-3.5-1.5-5.5-4.5Z" />
+      ) : name === "board" ? (
+        <>
+          <Path d="M9 4h6v2a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V4z" />
+          <Path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3" />
+          <Path d="M8 12h8M8 16h5" />
+        </>
       ) : name === "search" ? (
         <>
           <Circle cx={11} cy={11} r={7} />

@@ -54,6 +54,8 @@ export default function RootLayout() {
               <Stack.Screen name="sign-in" options={{ animation: "fade" }} />
               <Stack.Screen name="film/[id]" />
               <Stack.Screen name="u/[handle]" />
+              <Stack.Screen name="board/[id]" />
+              <Stack.Screen name="room/[id]" />
               <Stack.Screen
                 name="onboarding"
                 options={{ headerShown: true, title: "Your profile" }}

@@ -178,3 +178,164 @@ export const multipartSignSchema = z
   .strict();
 export type MultipartCreateInput = z.infer<typeof multipartCreateSchema>;
 export type MultipartSignInput = z.infer<typeof multipartSignSchema>;
+
+export const noticeStages = [
+  "development",
+  "pre_production",
+  "casting_crew",
+  "production",
+  "post",
+] as const;
+export const workModes = ["remote", "hybrid", "on_set"] as const;
+export const roomPhases = ["pre_prod", "shoot", "post", "wrap"] as const;
+export const roomChannels = [
+  "general",
+  "camera-lighting",
+  "sound-score",
+  "post-edit",
+] as const;
+export const assetCategories = [
+  "script",
+  "audio",
+  "camera",
+  "dailies",
+  "docs",
+] as const;
+
+export const projectNoticeSchema = z
+  .object({
+    title: z.string().trim().min(2).max(140),
+    logline: z.string().trim().min(4).max(400),
+    synopsis: z.string().max(4000).default(""),
+    stage: z.enum(noticeStages).default("development"),
+    work_mode: z.enum(workModes).default("remote"),
+    location_city: z.string().trim().max(100).nullable().optional(),
+    roles_needed: z.array(z.string().trim().min(1).max(80)).max(12).default([]),
+    teaser_script: z.string().max(6000).default(""),
+  })
+  .strict();
+
+export const noticeCommentSchema = z
+  .object({
+    notice_id: uuidSchema,
+    parent_id: uuidSchema.nullable().optional(),
+    body: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+
+export const noticeInquirySchema = z
+  .object({
+    notice_id: uuidSchema,
+    role: z.string().trim().min(1).max(80),
+    work_mode: z.enum(workModes).default("remote"),
+    attached_film_ids: z.array(uuidSchema).max(6).default([]),
+    note: z.string().trim().min(2).max(2000),
+  })
+  .strict();
+
+export const roomPhaseSchema = z.enum(roomPhases);
+
+export const roomTaskSchema = z
+  .object({
+    room_id: uuidSchema,
+    title: z.string().trim().min(1).max(200),
+    department: z.string().trim().min(1).max(60).default("Production"),
+    status: z.enum(["todo", "in_progress", "locked"]).default("todo"),
+  })
+  .strict();
+
+export const roomStoryboardShotSchema = z
+  .object({
+    room_id: uuidSchema,
+    shot_code: z.string().trim().min(1).max(40),
+    lens: z.string().max(80).default(""),
+    movement: z.string().max(80).default(""),
+    audio_cue: z.string().max(160).default(""),
+    status: z.enum(["planned", "shot", "approved"]).default("planned"),
+  })
+  .strict();
+
+export function safeHttpsUrl(
+  raw: string | null | undefined,
+  maxLength = 1000,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > maxLength) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== "https:" ||
+      !parsed.hostname ||
+      parsed.username !== "" ||
+      parsed.password !== ""
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export const huddleUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (v) => safeHttpsUrl(v, 500) !== null,
+    "Huddle URL must be a valid https:// link without credentials",
+  );
+
+export const roomAssetSchema = z
+  .object({
+    room_id: uuidSchema,
+    name: z.string().trim().min(1).max(180),
+    category: z.enum(assetCategories).default("docs"),
+    version_label: z.string().trim().min(1).max(40).default("v1.0"),
+    asset_url: z
+      .string()
+      .trim()
+      .max(1000)
+      .refine(
+        (v) => safeHttpsUrl(v, 1000) !== null,
+        "URL must be a valid https:// link without credentials",
+      ),
+    notes: z.string().max(1000).default(""),
+  })
+  .strict();
+
+export const roomTimecodeNoteSchema = z
+  .object({
+    room_id: uuidSchema,
+    asset_id: uuidSchema.nullable().optional(),
+    timecode_seconds: z.number().int().min(0).max(86400),
+    body: z.string().trim().min(1).max(1000),
+  })
+  .strict();
+
+export const roomScriptNoteSchema = z
+  .object({
+    room_id: uuidSchema,
+    scene_heading: z.string().trim().min(1).max(160),
+    body: z.string().trim().min(1).max(1000),
+  })
+  .strict();
+
+export const roomMessageSchema = z
+  .object({
+    room_id: uuidSchema,
+    channel: z.enum(roomChannels).default("general"),
+    body: z.string().trim().min(1).max(4000),
+  })
+  .strict();
+
+export type ProjectNoticeInput = z.input<typeof projectNoticeSchema>;
+export type NoticeCommentInput = z.input<typeof noticeCommentSchema>;
+export type NoticeInquiryInput = z.input<typeof noticeInquirySchema>;
+export type RoomTaskInput = z.input<typeof roomTaskSchema>;
+export type RoomStoryboardShotInput = z.input<typeof roomStoryboardShotSchema>;
+export type RoomAssetInput = z.input<typeof roomAssetSchema>;
+export type RoomTimecodeNoteInput = z.input<typeof roomTimecodeNoteSchema>;
+export type RoomScriptNoteInput = z.input<typeof roomScriptNoteSchema>;
+export type RoomMessageInput = z.input<typeof roomMessageSchema>;

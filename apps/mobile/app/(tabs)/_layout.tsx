@@ -5,10 +5,11 @@ import { BlurView } from "expo-blur";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SvgProps } from "react-native-svg";
 import { useChatActivity } from "../../src/chat-activity";
-import { TabIcon } from "../../src/icons";
+import { IconSearch, TabIcon } from "../../src/icons";
 import { Avatar } from "../../src/visuals";
 import { Lockup } from "../../src/brand";
 import { useSession } from "../../src/session";
+import { haptic } from "../../src/ui";
 import { colors, fonts, radius } from "../../src/theme";
 import { floatingTabBarLayout } from "../../src/native-layout";
 
@@ -18,7 +19,7 @@ function TabBarIcon({
   size,
   focused,
 }: {
-  name: "home" | "loop" | "search" | "chats" | "account";
+  name: "home" | "loop" | "board" | "search" | "chats" | "account";
   color: SvgProps["stroke"];
   size: number;
   focused: boolean;
@@ -43,26 +44,50 @@ function TabBarIcon({
 function HeaderActions() {
   const { signedIn } = useSession();
   return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={signedIn ? "Publish a film" : "Sign in to publish"}
-      onPress={() => router.push(signedIn ? "/publish" : "/sign-in")}
-      style={({ pressed }) => ({
-        minHeight: 40,
-        paddingHorizontal: 14,
-        borderRadius: radius.pill,
-        borderWidth: 1,
-        borderColor: colors.lineStrong,
-        alignItems: "center",
-        justifyContent: "center",
-        marginRight: 12,
-        opacity: pressed ? 0.7 : 1,
-      })}
-    >
-      <Text style={{ color: colors.bone, fontFamily: fonts.semibold, fontSize: 12 }}>
-        {signedIn ? "Publish" : "Sign in"}
-      </Text>
-    </Pressable>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginRight: 12 }}>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel="Search films and people"
+        onPress={() => {
+          haptic();
+          router.push("/search");
+        }}
+        style={({ pressed }) => ({
+          width: 40,
+          height: 40,
+          borderRadius: 20,
+          borderWidth: 1,
+          borderColor: colors.lineStrong,
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: pressed ? 0.7 : 1,
+        })}
+      >
+        <IconSearch size={17} color={colors.bone} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={signedIn ? "Publish a film" : "Sign in to publish"}
+        onPress={() => {
+          haptic();
+          router.push(signedIn ? "/publish" : "/sign-in");
+        }}
+        style={({ pressed }) => ({
+          minHeight: 40,
+          paddingHorizontal: 14,
+          borderRadius: radius.pill,
+          borderWidth: 1,
+          borderColor: colors.lineStrong,
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: pressed ? 0.7 : 1,
+        })}
+      >
+        <Text style={{ color: colors.bone, fontFamily: fonts.semibold, fontSize: 12 }}>
+          {signedIn ? "Publish" : "Sign in"}
+        </Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -138,12 +163,18 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="board"
+        options={{
+          title: "Projects",
+          tabBarIcon: ({ color, size, focused }) => (
+            <TabBarIcon name="board" color={color} size={size} focused={focused} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="search"
         options={{
-          title: "Search",
-          tabBarIcon: ({ color, size, focused }) => (
-            <TabBarIcon name="search" color={color} size={size} focused={focused} />
-          ),
+          href: null,
         }}
       />
       <Tabs.Screen

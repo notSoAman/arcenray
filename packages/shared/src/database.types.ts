@@ -25,6 +25,7 @@ export type Database = {
           reporter_id: string
           status: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           film_id?: string | null
@@ -82,6 +83,7 @@ export type Database = {
           last_read_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           conversation_id: string
           last_read_at?: string
@@ -116,6 +118,7 @@ export type Database = {
           user_high: string
           user_low: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -151,6 +154,7 @@ export type Database = {
           film_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           film_id: string
@@ -190,6 +194,7 @@ export type Database = {
           verified_at: string | null
           verified_by: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           display_name: string
@@ -242,6 +247,7 @@ export type Database = {
           film_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           film_id: string
@@ -294,6 +300,7 @@ export type Database = {
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           duration_seconds?: number | null
@@ -311,7 +318,7 @@ export type Database = {
           poster_key?: string | null
           provider_id?: string | null
           published_at?: string | null
-          search_document?: unknown
+          search_document?: never
           source?: string
           status?: string
           synopsis?: string
@@ -335,7 +342,7 @@ export type Database = {
           poster_key?: string | null
           provider_id?: string | null
           published_at?: string | null
-          search_document?: unknown
+          search_document?: never
           source?: string
           status?: string
           synopsis?: string
@@ -363,6 +370,7 @@ export type Database = {
           id: string
           sender_id: string
         }
+        ComputedFields: never
         Insert: {
           attachment_id?: string | null
           body: string
@@ -407,12 +415,152 @@ export type Database = {
           },
         ]
       }
+      notice_comments: {
+        Row: {
+          author_id: string
+          body: string
+          created_at: string
+          id: string
+          notice_id: string
+          parent_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          author_id: string
+          body: string
+          created_at?: string
+          id?: string
+          notice_id: string
+          parent_id?: string | null
+        }
+        Update: {
+          author_id?: string
+          body?: string
+          created_at?: string
+          id?: string
+          notice_id?: string
+          parent_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notice_comments_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notice_comments_notice_id_fkey"
+            columns: ["notice_id"]
+            isOneToOne: false
+            referencedRelation: "project_notices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notice_comments_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "notice_comments"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notice_inquiries: {
+        Row: {
+          applicant_id: string
+          attached_film_ids: string[]
+          created_at: string
+          id: string
+          note: string
+          notice_id: string
+          role: string
+          status: string
+          updated_at: string
+          work_mode: string
+        }
+        ComputedFields: never
+        Insert: {
+          applicant_id: string
+          attached_film_ids?: string[]
+          created_at?: string
+          id?: string
+          note: string
+          notice_id: string
+          role: string
+          status?: string
+          updated_at?: string
+          work_mode?: string
+        }
+        Update: {
+          applicant_id?: string
+          attached_film_ids?: string[]
+          created_at?: string
+          id?: string
+          note?: string
+          notice_id?: string
+          role?: string
+          status?: string
+          updated_at?: string
+          work_mode?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notice_inquiries_applicant_id_fkey"
+            columns: ["applicant_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notice_inquiries_notice_id_fkey"
+            columns: ["notice_id"]
+            isOneToOne: false
+            referencedRelation: "project_notices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notice_sparks: {
+        Row: {
+          created_at: string
+          notice_id: string
+          profile_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          notice_id: string
+          profile_id: string
+        }
+        Update: {
+          created_at?: string
+          notice_id?: string
+          profile_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notice_sparks_notice_id_fkey"
+            columns: ["notice_id"]
+            isOneToOne: false
+            referencedRelation: "project_notices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notice_sparks_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profile_follows: {
         Row: {
           created_at: string
           follower_id: string
           following_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           follower_id: string
@@ -456,6 +604,7 @@ export type Database = {
           skills_gear: string[]
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           bio?: string
           created_at?: string
@@ -467,7 +616,7 @@ export type Database = {
           onboarding_completed?: boolean
           profile_pic_key?: string | null
           roles?: string[]
-          search_document?: unknown
+          search_document?: never
           skills_gear?: string[]
           updated_at?: string
         }
@@ -482,11 +631,470 @@ export type Database = {
           onboarding_completed?: boolean
           profile_pic_key?: string | null
           roles?: string[]
-          search_document?: unknown
+          search_document?: never
           skills_gear?: string[]
           updated_at?: string
         }
         Relationships: []
+      }
+      project_notices: {
+        Row: {
+          created_at: string
+          id: string
+          location_city: string | null
+          logline: string
+          owner_id: string
+          roles_filled: string[]
+          roles_needed: string[]
+          spark_count: number
+          stage: string
+          status: string
+          synopsis: string
+          teaser_script: string
+          title: string
+          updated_at: string
+          work_mode: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          location_city?: string | null
+          logline: string
+          owner_id: string
+          roles_filled?: string[]
+          roles_needed?: string[]
+          spark_count?: number
+          stage?: string
+          status?: string
+          synopsis?: string
+          teaser_script?: string
+          title: string
+          updated_at?: string
+          work_mode?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          location_city?: string | null
+          logline?: string
+          owner_id?: string
+          roles_filled?: string[]
+          roles_needed?: string[]
+          spark_count?: number
+          stage?: string
+          status?: string
+          synopsis?: string
+          teaser_script?: string
+          title?: string
+          updated_at?: string
+          work_mode?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_notices_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      project_rooms: {
+        Row: {
+          created_at: string
+          huddle_url: string | null
+          id: string
+          notice_id: string | null
+          owner_id: string
+          phase: string
+          script_text: string
+          script_version: string
+          synopsis: string
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          huddle_url?: string | null
+          id?: string
+          notice_id?: string | null
+          owner_id: string
+          phase?: string
+          script_text?: string
+          script_version?: string
+          synopsis?: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          huddle_url?: string | null
+          id?: string
+          notice_id?: string | null
+          owner_id?: string
+          phase?: string
+          script_text?: string
+          script_version?: string
+          synopsis?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_rooms_notice_id_fkey"
+            columns: ["notice_id"]
+            isOneToOne: true
+            referencedRelation: "project_notices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "project_rooms_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      room_assets: {
+        Row: {
+          asset_url: string
+          category: string
+          created_at: string
+          id: string
+          name: string
+          notes: string
+          room_id: string
+          uploaded_by: string
+          version_label: string
+        }
+        ComputedFields: never
+        Insert: {
+          asset_url: string
+          category?: string
+          created_at?: string
+          id?: string
+          name: string
+          notes?: string
+          room_id: string
+          uploaded_by: string
+          version_label?: string
+        }
+        Update: {
+          asset_url?: string
+          category?: string
+          created_at?: string
+          id?: string
+          name?: string
+          notes?: string
+          room_id?: string
+          uploaded_by?: string
+          version_label?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_assets_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "project_rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_assets_uploaded_by_fkey"
+            columns: ["uploaded_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      room_members: {
+        Row: {
+          is_owner: boolean
+          joined_at: string
+          profile_id: string
+          role: string
+          room_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          is_owner?: boolean
+          joined_at?: string
+          profile_id: string
+          role?: string
+          room_id: string
+        }
+        Update: {
+          is_owner?: boolean
+          joined_at?: string
+          profile_id?: string
+          role?: string
+          room_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_members_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_members_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "project_rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      room_messages: {
+        Row: {
+          body: string
+          channel: string
+          created_at: string
+          id: string
+          is_system: boolean
+          room_id: string
+          sender_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          body: string
+          channel?: string
+          created_at?: string
+          id?: string
+          is_system?: boolean
+          room_id: string
+          sender_id: string
+        }
+        Update: {
+          body?: string
+          channel?: string
+          created_at?: string
+          id?: string
+          is_system?: boolean
+          room_id?: string
+          sender_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_messages_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "project_rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_messages_sender_id_fkey"
+            columns: ["sender_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      room_script_notes: {
+        Row: {
+          author_id: string
+          body: string
+          created_at: string
+          id: string
+          room_id: string
+          scene_heading: string
+        }
+        ComputedFields: never
+        Insert: {
+          author_id: string
+          body: string
+          created_at?: string
+          id?: string
+          room_id: string
+          scene_heading: string
+        }
+        Update: {
+          author_id?: string
+          body?: string
+          created_at?: string
+          id?: string
+          room_id?: string
+          scene_heading?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_script_notes_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_script_notes_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "project_rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      room_storyboard_shots: {
+        Row: {
+          audio_cue: string
+          created_at: string
+          id: string
+          lens: string
+          movement: string
+          room_id: string
+          shot_code: string
+          sort_order: number
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          audio_cue?: string
+          created_at?: string
+          id?: string
+          lens?: string
+          movement?: string
+          room_id: string
+          shot_code: string
+          sort_order?: number
+          status?: string
+        }
+        Update: {
+          audio_cue?: string
+          created_at?: string
+          id?: string
+          lens?: string
+          movement?: string
+          room_id?: string
+          shot_code?: string
+          sort_order?: number
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_storyboard_shots_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "project_rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      room_tasks: {
+        Row: {
+          assignee_id: string | null
+          created_at: string
+          created_by: string
+          department: string
+          id: string
+          room_id: string
+          status: string
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          assignee_id?: string | null
+          created_at?: string
+          created_by: string
+          department?: string
+          id?: string
+          room_id: string
+          status?: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          assignee_id?: string | null
+          created_at?: string
+          created_by?: string
+          department?: string
+          id?: string
+          room_id?: string
+          status?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_tasks_assignee_id_fkey"
+            columns: ["assignee_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_tasks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_tasks_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "project_rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      room_timecode_notes: {
+        Row: {
+          asset_id: string | null
+          author_id: string
+          body: string
+          created_at: string
+          id: string
+          room_id: string
+          timecode_seconds: number
+        }
+        ComputedFields: never
+        Insert: {
+          asset_id?: string | null
+          author_id: string
+          body: string
+          created_at?: string
+          id?: string
+          room_id: string
+          timecode_seconds: number
+        }
+        Update: {
+          asset_id?: string | null
+          author_id?: string
+          body?: string
+          created_at?: string
+          id?: string
+          room_id?: string
+          timecode_seconds?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_timecode_notes_asset_id_fkey"
+            columns: ["asset_id"]
+            isOneToOne: false
+            referencedRelation: "room_assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_timecode_notes_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_timecode_notes_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "project_rooms"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       user_blocks: {
         Row: {
@@ -494,6 +1102,7 @@ export type Database = {
           blocker_id: string
           created_at: string
         }
+        ComputedFields: never
         Insert: {
           blocked_id: string
           blocker_id: string
@@ -554,14 +1163,17 @@ export type Database = {
           conversation_id: string
           id: string
           lease: string
+          message_id: string
+          preview: string
           recipient_id: string
           send_before: string
+          sender_name: string
           ticket: string
           token: string
         }[]
       }
       backend_claim_expired_assets: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: unknown[]
         SetofOptions: {
           from: "*"
@@ -570,7 +1182,10 @@ export type Database = {
           isSetofReturn: true
         }
       }
-      backend_claim_film_publication: { Args: never; Returns: Json }
+      backend_claim_film_publication: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       backend_claim_index_jobs: {
         Args: { p_limit?: number }
         Returns: {
@@ -623,7 +1238,7 @@ export type Database = {
         Returns: undefined
       }
       backend_duplicate_sources: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: unknown[]
         SetofOptions: {
           from: "*"
@@ -632,9 +1247,12 @@ export type Database = {
           isSetofReturn: true
         }
       }
-      backend_enqueue_expired_media: { Args: never; Returns: number }
+      backend_enqueue_expired_media: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       backend_expired_assets: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: unknown[]
         SetofOptions: {
           from: "*"
@@ -752,7 +1370,7 @@ export type Database = {
         Returns: Json
       }
       backend_pending_account_deletions: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: unknown[]
         SetofOptions: {
           from: "*"
@@ -830,15 +1448,33 @@ export type Database = {
         }
         Returns: Json
       }
-      current_profile_id: { Args: never; Returns: string }
+      current_profile_id: { Args: Record<PropertyKey, never>; Returns: string }
       delete_my_film: {
         Args: { p_confirmation: string; p_film: string }
         Returns: undefined
       }
-      ensure_current_profile: { Args: never; Returns: string }
-      get_account_status: { Args: never; Returns: Json }
+      ensure_current_profile: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      ensure_notice_room: { Args: { p_notice_id: string }; Returns: string }
+      get_account_status: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_chat_overview: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          conversation_id: string
+          last_message_attachment_id: string
+          last_message_body: string
+          last_message_client_id: string
+          last_message_created_at: string
+          last_message_id: string
+          last_message_sender_id: string
+          last_read_at: string
+          peer_last_read_at: string
+        }[]
+      }
       get_chat_summaries: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           attachment_id: string | null
           body: string
@@ -855,20 +1491,6 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
-      }
-      get_chat_overview: {
-        Args: never
-        Returns: {
-          conversation_id: string
-          last_read_at: string
-          last_message_id: string | null
-          last_message_client_id: string | null
-          last_message_sender_id: string | null
-          last_message_body: string | null
-          last_message_attachment_id: string | null
-          last_message_created_at: string | null
-          peer_last_read_at: string | null
-        }[]
       }
       get_film_publication: { Args: { p_film: string }; Returns: Json }
       get_loop_feed: {
@@ -906,7 +1528,7 @@ export type Database = {
       }
       get_media_processing_state: { Args: { p_asset: string }; Returns: Json }
       get_moderation_reports: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           created_at: string
           film_id: string | null
@@ -926,13 +1548,13 @@ export type Database = {
       }
       get_my_asset: { Args: { p_asset_id: string }; Returns: Json }
       get_my_film_feedback: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           film_id: string
           preference: string
         }[]
       }
-      get_my_storage: { Args: never; Returns: Json }
+      get_my_storage: { Args: Record<PropertyKey, never>; Returns: Json }
       get_personalized_feed: {
         Args: { p_genre?: string; p_limit?: number; p_offset?: number }
         Returns: {
@@ -984,44 +1606,7 @@ export type Database = {
           title: string
         }[]
       }
-      is_moderator: { Args: never; Returns: boolean }
-      list_moderation_films: {
-        Args: { p_hidden: boolean; p_offset: number }
-        Returns: {
-          id: string
-          owner_handle: string
-          owner_name: string
-          published_at: string
-          restore_requested: boolean
-          review_media_key: string
-          review_url: string
-          title: string
-        }[]
-      }
-      list_moderation_reports: {
-        Args: {
-          p_film?: string
-          p_offset: number
-          p_status: string
-          p_view: string
-        }
-        Returns: {
-          created_at: string
-          film_id: string | null
-          id: string
-          message_id: string | null
-          profile_id: string | null
-          reason: string
-          reporter_id: string
-          status: string
-        }[]
-        SetofOptions: {
-          from: "*"
-          to: "content_reports"
-          isOneToOne: false
-          isSetofReturn: true
-        }
-      }
+      is_moderator: { Args: Record<PropertyKey, never>; Returns: boolean }
       moderate_film: {
         Args: { p_film: string; p_hidden: boolean; p_reason: string }
         Returns: undefined
@@ -1082,6 +1667,10 @@ export type Database = {
         Returns: Json
       }
       retry_media_processing: { Args: { p_asset: string }; Returns: boolean }
+      review_notice_inquiry: {
+        Args: { p_decision: string; p_inquiry_id: string }
+        Returns: Json
+      }
       search_credit_collaborators: {
         Args: { p_limit?: number; p_query: string }
         Returns: {
@@ -1107,6 +1696,17 @@ export type Database = {
         Args: { p_choices: string[] }
         Returns: undefined
       }
+      submit_notice_inquiry: {
+        Args: {
+          p_attached_film_ids: string[]
+          p_note: string
+          p_notice_id: string
+          p_role: string
+          p_work_mode: string
+        }
+        Returns: string
+      }
+      toggle_notice_spark: { Args: { p_notice_id: string }; Returns: Json }
     }
     Enums: {
       [_ in never]: never
