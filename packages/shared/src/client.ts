@@ -498,6 +498,11 @@ export function createArcenrayClient(supabase: SupabaseClient<Database>) {
             .eq("id", uuidSchema.parse(taskId))
             .select()
             .single(),
+        remove: (taskId: string) =>
+          supabase
+            .from("room_tasks")
+            .delete()
+            .eq("id", uuidSchema.parse(taskId)),
       },
       shots: {
         list: (roomId: string) =>
@@ -523,6 +528,11 @@ export function createArcenrayClient(supabase: SupabaseClient<Database>) {
             .eq("id", uuidSchema.parse(shotId))
             .select()
             .single(),
+        remove: (shotId: string) =>
+          supabase
+            .from("room_storyboard_shots")
+            .delete()
+            .eq("id", uuidSchema.parse(shotId)),
       },
       assets: {
         list: (roomId: string) =>

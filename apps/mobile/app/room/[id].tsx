@@ -13,8 +13,17 @@ import {
 } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useVideoPlayer, VideoView } from "expo-video";
+import { WebView } from "react-native-webview";
 import {
   assetCategories,
+  buildGoogleCalendarEventUrl,
+  buildJitsiRoomUrl,
+  detectMeetingProvider,
+  fetchShootWeather,
+  GOOGLE_MEET_NEW_URL,
+  parseRoomMediaUrl,
+  ROOM_QUICK_TEMPLATES,
   roomAssetSchema,
   roomChannels,
   roomMessageSchema,
@@ -26,6 +35,7 @@ import {
   safeHttpsUrl,
   uuidSchema,
   type Database,
+  type ShootWeather,
 } from "@repo/shared";
 import { Gate, useSession } from "../../src/session";
 import { Avatar } from "../../src/visuals";
@@ -201,6 +211,109 @@ function formatTime(value: string) {
   });
 }
 
+function DirectCutVideo({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (p) => {
+    p.muted = false;
+  });
+  return (
+    <View style={{ aspectRatio: 16 / 9, borderRadius: radius.input, overflow: "hidden", backgroundColor: "#000" }}>
+      <VideoView
+        player={player}
+        nativeControls
+        contentFit="contain"
+        style={{ flex: 1 }}
+      />
+    </View>
+  );
+}
+
+function RoomCutPreview({
+  asset,
+  onOpenExternal,
+}: {
+  asset: AssetRow;
+  onOpenExternal: (url: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const parsed = parseRoomMediaUrl(asset.asset_url, asset.category);
+  if (!parsed) return null;
+
+  if (parsed.mode === "embed") {
+    if (!expanded) {
+      return (
+        <Button
+          title={`Play inline (${parsed.label})`}
+          variant="primary"
+          size="sm"
+          onPress={() => setExpanded(true)}
+        />
+      );
+    }
+    return (
+      <View style={{ gap: 8 }}>
+        <View
+          style={{
+            aspectRatio: parsed.kind === "audio" ? 16 / 6 : 16 / 9,
+            borderRadius: radius.input,
+            overflow: "hidden",
+            backgroundColor: "#000",
+          }}
+        >
+          <WebView
+            source={{ uri: parsed.embedUrl, headers: { Referer: "https://arcenray.com/" } }}
+            style={{ flex: 1, backgroundColor: "#000" }}
+            javaScriptEnabled
+            domStorageEnabled
+            allowsFullscreenVideo
+            allowsInlineMediaPlayback
+            mediaPlaybackRequiresUserAction={false}
+          />
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button
+            title="Hide player"
+            variant="ghost"
+            size="sm"
+            onPress={() => setExpanded(false)}
+          />
+          <Button
+            title={`Open on ${parsed.label}`}
+            variant="ghost"
+            size="sm"
+            onPress={() => onOpenExternal(parsed.url)}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  if (parsed.provider === "direct_video") {
+    if (!expanded) {
+      return (
+        <Button
+          title="Play video inline"
+          variant="primary"
+          size="sm"
+          onPress={() => setExpanded(true)}
+        />
+      );
+    }
+    return (
+      <View style={{ gap: 8 }}>
+        <DirectCutVideo uri={parsed.url} />
+        <Button
+          title="Hide player"
+          variant="ghost"
+          size="sm"
+          onPress={() => setExpanded(false)}
+        />
+      </View>
+    );
+  }
+
+  return null;
+}
+
 function RoomContent() {
   const { id: raw } = useLocalSearchParams<{ id: string }>();
   const roomId = useMemo(() => {
@@ -250,7 +363,7 @@ function RoomContent() {
 
   // Tasks form
   const [taskTitle, setTaskTitle] = useState("");
-  const [taskDept, setTaskDept] = useState<string>("Production");
+  const [taskDept, setTaskDept] = useState<string>("General");
 
   // Vault filter + add modal
   const [vaultFilter, setVaultFilter] = useState<"all" | AssetCategory>("all");
@@ -269,7 +382,7 @@ function RoomContent() {
     const room = roomRes.data as RoomRow | null;
     if (!room) return null;
 
-    const [membersRes, messagesRes, tasksRes, shotsRes, assetsRes, tcRes, scriptNotesRes] =
+    const [membersRes, messagesRes, tasksRes, shotsRes, assetsRes, tcRes, scriptNotesRes, noticeCityRes] =
       await Promise.all([
         api.rooms.members(roomId),
         api.rooms.messages.list(roomId),
@@ -278,6 +391,13 @@ function RoomContent() {
         api.rooms.assets.list(roomId),
         api.rooms.timecodeNotes.list(roomId),
         api.rooms.scriptNotes.list(roomId),
+        room.notice_id
+          ? api.supabase
+              .from("project_notices")
+              .select("location_city")
+              .eq("id", room.notice_id)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
       ]);
 
     if (
@@ -329,8 +449,22 @@ function RoomContent() {
 
     if (profilesRes.error) throw profilesRes.error;
 
+    const locationCity =
+      (noticeCityRes.data as { location_city?: string | null } | null)
+        ?.location_city ?? null;
+    let shootWeather: ShootWeather | null = null;
+    if (locationCity) {
+      try {
+        shootWeather = await fetchShootWeather(locationCity);
+      } catch {
+        shootWeather = null;
+      }
+    }
+
     return {
       room,
+      locationCity,
+      shootWeather,
       isOwner: room.owner_id === meId,
       members,
       messages,
@@ -429,14 +563,15 @@ function RoomContent() {
     if (!d || !api || busyKey) return;
     setHuddleError(null);
     const trimmed = huddleInput.trim();
-    if (trimmed && !/^https:\/\//i.test(trimmed)) {
-      setHuddleError("Call link must start with https://");
+    const safe = trimmed ? safeHttpsUrl(trimmed, 500) : null;
+    if (trimmed && !safe) {
+      setHuddleError("Call link must be a valid https:// URL without credentials.");
       return;
     }
     setBusyKey("huddle");
     try {
       const res = await api.rooms.update(d.room.id, {
-        huddle_url: trimmed || null,
+        huddle_url: safe,
       });
       if (res.error) throw res.error;
       haptic("success");
@@ -447,6 +582,31 @@ function RoomContent() {
     } finally {
       setBusyKey(null);
     }
+  }
+
+  async function createJitsiCall() {
+    if (!d || !api || !d.isOwner || busyKey) return;
+    setActionError(null);
+    setBusyKey("jitsi");
+    try {
+      const url = buildJitsiRoomUrl(d.room.id, d.room.title);
+      const res = await api.rooms.update(d.room.id, { huddle_url: url });
+      if (res.error) throw res.error;
+      haptic("success");
+      r.reload();
+    } catch {
+      setActionError("Could not create instant Jitsi room.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function startGoogleMeet() {
+    if (!d || !d.isOwner) return;
+    setHuddleError(null);
+    setHuddleInput(d.room.huddle_url ?? "");
+    setHuddleOpen(true);
+    await openExternalUrl(GOOGLE_MEET_NEW_URL);
   }
 
   async function saveScript() {
@@ -1025,7 +1185,7 @@ function RoomContent() {
                     </View>
                   </View>
 
-                  {/* Call link callout */}
+                  {/* Call link & Meetings hub */}
                   <View
                     style={{
                       padding: 20,
@@ -1034,7 +1194,15 @@ function RoomContent() {
                       gap: 12,
                     }}
                   >
-                    <Kicker color={colors.pink}>Call link</Kicker>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <Kicker color={colors.pink}>Meetings &amp; call link</Kicker>
+                      {detectMeetingProvider(d.room.huddle_url) ? (
+                        <OutlinedChip
+                          label={detectMeetingProvider(d.room.huddle_url)!.label}
+                          tone="filled"
+                        />
+                      ) : null}
+                    </View>
                     {d.room.huddle_url ? (
                       <>
                         <Text style={[typography.bodySoft, { color: colors.textSoft }]}>
@@ -1048,7 +1216,7 @@ function RoomContent() {
                         </Text>
                         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
                           <Button
-                            title="Join call"
+                            title={`Join ${detectMeetingProvider(d.room.huddle_url)?.label ?? "call"}`}
                             variant="primary"
                             size="md"
                             onPress={() => void openExternalUrl(d.room.huddle_url)}
@@ -1069,22 +1237,85 @@ function RoomContent() {
                       </>
                     ) : (
                       <>
-                        <Muted>No call link yet.</Muted>
+                        <Muted>No call link yet. Start a free Google Meet or instant Jitsi room.</Muted>
                         {d.isOwner ? (
-                          <Button
-                            title="Add call link"
-                            variant="ghost"
-                            size="md"
-                            onPress={() => {
-                              setHuddleError(null);
-                              setHuddleInput("");
-                              setHuddleOpen(true);
-                            }}
-                          />
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                            <Button
+                              title="Start Google Meet"
+                              variant="primary"
+                              size="sm"
+                              onPress={() => void startGoogleMeet()}
+                            />
+                            <Button
+                              title="Instant Jitsi room"
+                              variant="ghost"
+                              size="sm"
+                              busy={busyKey === "jitsi"}
+                              disabled={!!busyKey}
+                              onPress={() => void createJitsiCall()}
+                            />
+                            <Button
+                              title="Paste link"
+                              variant="ghost"
+                              size="sm"
+                              onPress={() => {
+                                setHuddleError(null);
+                                setHuddleInput("");
+                                setHuddleOpen(true);
+                              }}
+                            />
+                          </View>
                         ) : null}
                       </>
                     )}
+                    <Button
+                      title="Schedule on Google Calendar"
+                      variant="ghost"
+                      size="sm"
+                      onPress={() =>
+                        void openExternalUrl(
+                          buildGoogleCalendarEventUrl({
+                            title: `${d.room.title} — Crew Call`,
+                            details: d.room.huddle_url
+                              ? `Join call: ${d.room.huddle_url}`
+                              : d.room.synopsis || "Arcenray Project Room call",
+                            location: d.room.huddle_url ?? d.locationCity ?? undefined,
+                          }),
+                        )
+                      }
+                    />
                   </View>
+
+                  {/* Shoot Weather & Golden Hour */}
+                  {d.shootWeather ? (
+                    <View
+                      style={{
+                        padding: 20,
+                        borderRadius: radius.card,
+                        backgroundColor: colors.graphite,
+                        gap: 10,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                        <Kicker color={colors.orange}>
+                          Shoot weather · {d.shootWeather.city}
+                        </Kicker>
+                        <OutlinedChip label="Open-Meteo" tone="neutral" />
+                      </View>
+                      <Text style={{ color: colors.bone, fontFamily: fonts.bold, fontSize: 16 }}>
+                        {d.shootWeather.condition} · {d.shootWeather.tempMinC}°–{d.shootWeather.tempMaxC}°C
+                        {d.shootWeather.precipitationProbability !== null
+                          ? ` (${d.shootWeather.precipitationProbability}% rain)`
+                          : ""}
+                      </Text>
+                      <Text style={{ color: colors.muted, fontFamily: fonts.mono, fontSize: 12 }}>
+                        Morning golden hour: {d.shootWeather.morningGoldenHour}
+                      </Text>
+                      <Text style={{ color: colors.muted, fontFamily: fonts.mono, fontSize: 12 }}>
+                        Evening golden hour: {d.shootWeather.eveningGoldenHour}
+                      </Text>
+                    </View>
+                  ) : null}
 
                   {/* Crew */}
                   <View
@@ -1299,16 +1530,24 @@ function RoomContent() {
                           Shotlist ({d.shots.length})
                         </SectionTitle>
                       </View>
-                      <Button
-                        title="Add shot"
-                        variant="ghost"
-                        size="sm"
-                        icon={<IconPlus size={14} color={colors.white} />}
-                        onPress={() => {
-                          setShotError(null);
-                          setShotOpen(true);
-                        }}
-                      />
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                        <Button
+                          title="Excalidraw"
+                          variant="ghost"
+                          size="sm"
+                          onPress={() => void openExternalUrl("https://excalidraw.com/")}
+                        />
+                        <Button
+                          title="Add shot"
+                          variant="ghost"
+                          size="sm"
+                          icon={<IconPlus size={14} color={colors.white} />}
+                          onPress={() => {
+                            setShotError(null);
+                            setShotOpen(true);
+                          }}
+                        />
+                      </View>
                     </View>
 
                     {d.shots.length === 0 ? (
@@ -1409,10 +1648,14 @@ function RoomContent() {
                           {asset.notes ? (
                             <Muted>{asset.notes}</Muted>
                           ) : null}
+                          <RoomCutPreview
+                            asset={asset}
+                            onOpenExternal={(url) => void openExternalUrl(url)}
+                          />
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                             <Button
-                              title="Open clip"
-                              variant="primary"
+                              title="Open link"
+                              variant="ghost"
                               size="sm"
                               onPress={() => void openExternalUrl(asset.asset_url)}
                             />
@@ -1680,6 +1923,17 @@ function RoomContent() {
                   </View>
 
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {ROOM_QUICK_TEMPLATES.map((tpl) => (
+                      <Pill
+                        key={tpl.id}
+                        label={tpl.label}
+                        on={false}
+                        onPress={() => void openExternalUrl(tpl.url)}
+                      />
+                    ))}
+                  </View>
+
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                     <Pill
                       label="All"
                       on={vaultFilter === "all"}
@@ -1711,6 +1965,7 @@ function RoomContent() {
                   ) : (
                     vaultAssets.map((asset) => {
                       const uploader = d.profiles.get(asset.uploaded_by);
+                      const parsedMedia = parseRoomMediaUrl(asset.asset_url, asset.category);
                       return (
                         <View
                           key={asset.id}
@@ -1724,6 +1979,7 @@ function RoomContent() {
                           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                             <Kicker color={colors.lime}>
                               {categoryLabels[asset.category as AssetCategory] ?? asset.category}
+                              {parsedMedia ? ` · ${parsedMedia.label}` : ""}
                             </Kicker>
                             <OutlinedChip label={asset.version_label} tone="neutral" />
                           </View>

@@ -646,7 +646,7 @@ export default function NoticeDetailScreen() {
               {d.isOwner ? (
                 <>
                   <Button
-                    title={d.roomId ? "Open project room" : "Open project room"}
+                    title={d.roomId ? "Open project room" : "Create project room"}
                     variant="accent"
                     size="md"
                     busy={roomBusy}

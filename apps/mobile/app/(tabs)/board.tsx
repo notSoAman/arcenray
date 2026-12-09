@@ -150,8 +150,7 @@ export default function BoardScreen() {
   const loadBoard = useCallback(async () => {
     if (!api) return { notices: [] as NoticeRow[], owners: new Map<string, OwnerProfile>(), sparkedIds: new Set<string>() };
     const res = await api.board.list({
-      workMode: filter === "remote" ? "remote" : undefined,
-      limit: 40,
+      limit: 50,
     });
     if (res.error) throw res.error;
     const notices = (res.data ?? []) as NoticeRow[];
@@ -184,7 +183,7 @@ export default function BoardScreen() {
       ((sparksRes.data ?? []) as { notice_id: string }[]).map((s) => s.notice_id),
     );
     return { notices, owners, sparkedIds };
-  }, [api, filter, me]);
+  }, [api, me]);
 
   const loadRooms = useCallback(async () => {
     if (!api || !me) return { rooms: [] as RoomRow[], memberCounts: new Map<string, number>() };
@@ -220,6 +219,9 @@ export default function BoardScreen() {
   const notices = (board.data?.notices ?? []).filter((n) => {
     if (filter === "seeking") {
       return n.roles_needed.some((role) => !n.roles_filled.includes(role));
+    }
+    if (filter === "remote") {
+      return n.work_mode === "remote" || n.work_mode === "hybrid";
     }
     return true;
   });
