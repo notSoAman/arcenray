@@ -7,3 +7,4 @@ export * from "./film-options.ts";
 export * from "./collaboration.ts";
 export * from "./profile-handle.ts";
 export * from "./room-integrations.ts";
+export * from "./chat.ts";

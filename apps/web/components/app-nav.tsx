@@ -3,7 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Lockup } from "./brand";
-import { IconChat, IconLoop, IconHome, IconSearch, IconUser } from "./icons";
+import {
+  IconBoard,
+  IconChat,
+  IconHome,
+  IconLoop,
+  IconSearch,
+  IconUser,
+} from "./icons";
 import { AccountMenu } from "./account-menu";
 import { Avatar } from "./media";
 import { avatarLabel, profileLinkTarget } from "./nav-links";
@@ -19,7 +26,7 @@ type Viewer = {
 const sections = [
   { href: "/home", label: "Home", Icon: IconHome },
   { href: "/loop", label: "Loop", Icon: IconLoop },
-  { href: "/search", label: "Search", Icon: IconSearch },
+  { href: "/board", label: "Projects", Icon: IconBoard },
   { href: "/chats", label: "Chats", Icon: IconChat },
 ] as const;
 
@@ -48,32 +55,37 @@ export function AppNav({ viewer }: { viewer: Viewer | null }) {
         <div className={styles.inner}>
           <Lockup href="/home" />
           <nav aria-label="Main" className={styles.nav}>
-            {sections
-              .filter((s) => s.href !== "/search")
-              .map((s) => (
-                <Link
-                  key={s.href}
-                  href={
-                    !viewer && s.href === "/chats"
-                      ? "/sign-in?next=%2Fchats"
-                      : s.href
-                  }
-                  className={styles.navLink}
-                  aria-current={isActive(pathname, s.href) ? "page" : undefined}
-                >
-                  {s.href === "/loop" ? <IconLoop size={18} /> : null}
-                  {s.label}
-                </Link>
-              ))}
+            {sections.map((s) => (
+              <Link
+                key={s.href}
+                href={
+                  !viewer && s.href === "/chats"
+                    ? "/sign-in?next=%2Fchats"
+                    : s.href
+                }
+                className={styles.navLink}
+                aria-current={isActive(pathname, s.href) ? "page" : undefined}
+              >
+                {s.href === "/loop" ? <IconLoop size={18} /> : null}
+                {s.label}
+              </Link>
+            ))}
           </nav>
           <Link
             href="/search"
             className={styles.searchPill}
-            aria-label="Search films and people"
             aria-current={isActive(pathname, "/search") ? "page" : undefined}
           >
             <IconSearch size={18} />
             <span>Search films and people</span>
+          </Link>
+          <Link
+            href="/search"
+            className={styles.mobileSearch}
+            aria-label="Search films and people"
+            aria-current={isActive(pathname, "/search") ? "page" : undefined}
+          >
+            <IconSearch size={18} />
           </Link>
           <Link
             href={viewer ? "/publish" : "/sign-in?next=%2Fpublish"}
@@ -123,20 +135,24 @@ export function AppNav({ viewer }: { viewer: Viewer | null }) {
         <Link
           href={profileHref}
           className={styles.tab}
-          aria-label={viewer ? profileAriaLabel : "You, sign in"}
+          aria-label={viewer ? profileAriaLabel : "Sign in"}
           aria-current={onProfile ? "page" : undefined}
         >
           {viewer ? (
-            <Avatar
-              picKey={viewer.picKey}
-              name={avatarLabel(viewer)}
-              size={24}
-              className={styles.tabAvatar}
-            />
+            <>
+              <Avatar
+                picKey={viewer.picKey}
+                name={avatarLabel(viewer)}
+                size={24}
+              />
+              <span>Profile</span>
+            </>
           ) : (
-            <IconUser size={22} />
+            <>
+              <IconUser size={22} />
+              <span>Sign in</span>
+            </>
           )}
-          <span>You</span>
         </Link>
       </nav>
     </>

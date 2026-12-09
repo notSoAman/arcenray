@@ -7,6 +7,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   Text,
   TextInput,
   View,
@@ -21,10 +22,16 @@ import {
   buildJitsiRoomUrl,
   detectMeetingProvider,
   fetchShootWeather,
+  formatDateDivider,
+  formatMessageTime,
   GOOGLE_MEET_NEW_URL,
+  groupReactions,
+  isSameCalendarDay,
+  parseMessageSegments,
   parseRoomMediaUrl,
   ROOM_QUICK_TEMPLATES,
   roomAssetSchema,
+  roomChannelName,
   roomChannels,
   roomMessageSchema,
   roomPhases,
@@ -33,13 +40,16 @@ import {
   roomTaskSchema,
   roomTimecodeNoteSchema,
   safeHttpsUrl,
+  shouldGroupWithPrevious,
   uuidSchema,
+  type ChatReactionRow,
   type Database,
   type ShootWeather,
 } from "@repo/shared";
 import { Gate, useSession } from "../../src/session";
 import { Avatar } from "../../src/visuals";
-import { IconCheck, IconClose, IconPlus, IconSend } from "../../src/icons";
+import { IconCheck, IconClose, IconPlus, IconSend, IconSmile } from "../../src/icons";
+import { EmojiPickerSheet, MessageActionSheet } from "../../src/chat-modals";
 import {
   Busy,
   Button,
@@ -356,10 +366,22 @@ function RoomContent() {
   // Chat state + realtime
   const [activeChannel, setActiveChannel] = useState<RoomChannel>("general");
   const [realtimeMessages, setRealtimeMessages] = useState<MessageRow[]>([]);
+  const [roomReactions, setRoomReactions] = useState<ChatReactionRow[]>([]);
   const [live, setLive] = useState(false);
+  const [presenceCount, setPresenceCount] = useState(1);
   const [chatText, setChatText] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
+  const [replyToMsg, setReplyToMsg] = useState<MessageRow | null>(null);
+  const [editingRoomMsg, setEditingRoomMsg] = useState<MessageRow | null>(null);
+  const [actionRoomMsg, setActionRoomMsg] = useState<MessageRow | null>(null);
+  const [roomEmojiOpen, setRoomEmojiOpen] = useState(false);
+  const [typingByChannel, setTypingByChannel] = useState<Record<string, string>>({});
   const chatListRef = useRef<FlatList<MessageRow>>(null);
+  const roomChannelRef = useRef<ReturnType<
+    NonNullable<typeof api>["supabase"]["channel"]
+  > | null>(null);
+  const lastRoomTypingRef = useRef(0);
+  const roomTypingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Tasks form
   const [taskTitle, setTaskTitle] = useState("");
@@ -482,11 +504,23 @@ function RoomContent() {
   const r = useResource(load);
   const d = r.data;
 
-  // Realtime subscription on room_messages
+  // Realtime subscription on room_messages, reactions, typing, and presence
   useEffect(() => {
     if (!api || !roomId || !d?.room) return;
+    const msgIds = d.messages.map((m) => m.id);
+    if (msgIds.length) {
+      void api.rooms.messages.reactions.list(msgIds).then((res) => {
+        if (!res.error && res.data) {
+          setRoomReactions(res.data as ChatReactionRow[]);
+        }
+      });
+    }
+    const meProfile = d.profiles.get(meId);
+    const meName = meProfile?.full_name || (meProfile ? `@${meProfile.handle}` : "Crew");
     const channel = api.supabase
-      .channel(`room-messages:${roomId}`)
+      .channel(roomChannelName(roomId), {
+        config: { presence: { key: meId } },
+      })
       .on(
         "postgres_changes",
         {
@@ -497,37 +531,156 @@ function RoomContent() {
         },
         (payload) => {
           const row = payload.new as MessageRow;
-          setRealtimeMessages((prev) =>
-            prev.some((m) => m.id === row.id) ? prev : [...prev, row],
+          setRealtimeMessages((prev) => {
+            const idx = prev.findIndex((m) => m.id === row.id);
+            if (idx >= 0) {
+              const next = prev.slice();
+              next[idx] = row;
+              return next;
+            }
+            return [...prev, row];
+          });
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "room_messages",
+          filter: `room_id=eq.${roomId}`,
+        },
+        (payload) => {
+          const row = payload.new as MessageRow;
+          setRealtimeMessages((prev) => {
+            const idx = prev.findIndex((m) => m.id === row.id);
+            if (idx >= 0) {
+              const next = prev.slice();
+              next[idx] = row;
+              return next;
+            }
+            return [...prev, row];
+          });
+          if (row.deleted_at) {
+            setRoomReactions((prev) =>
+              prev.filter((r) => r.message_id !== row.id),
+            );
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "room_message_reactions",
+        },
+        (payload) => {
+          const r = payload.new as ChatReactionRow;
+          setRoomReactions((prev) =>
+            prev.some(
+              (x) =>
+                x.message_id === r.message_id &&
+                x.user_id === r.user_id &&
+                x.emoji === r.emoji,
+            )
+              ? prev
+              : [...prev, r],
           );
         },
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "DELETE",
+          schema: "public",
+          table: "room_message_reactions",
+        },
+        (payload) => {
+          const r = payload.old as Partial<ChatReactionRow>;
+          if (!r.message_id || !r.user_id || !r.emoji) return;
+          setRoomReactions((prev) =>
+            prev.filter(
+              (x) =>
+                !(
+                  x.message_id === r.message_id &&
+                  x.user_id === r.user_id &&
+                  x.emoji === r.emoji
+                ),
+            ),
+          );
+        },
+      )
+      .on("broadcast", { event: "typing" }, ({ payload }) => {
+        const p = payload as {
+          user_id?: string;
+          name?: string;
+          channel?: string;
+        } | null;
+        if (!p?.user_id || p.user_id === meId || !p.channel) return;
+        const ch = p.channel;
+        setTypingByChannel((prev) => ({
+          ...prev,
+          [ch]: p.name || "Someone",
+        }));
+        if (roomTypingTimerRef.current) clearTimeout(roomTypingTimerRef.current);
+        roomTypingTimerRef.current = setTimeout(() => {
+          setTypingByChannel((prev) => {
+            const next = { ...prev };
+            delete next[ch];
+            return next;
+          });
+        }, 3800);
+      })
+      .on("presence", { event: "sync" }, () => {
+        const state = channel.presenceState();
+        setPresenceCount(Math.max(1, Object.keys(state).length));
+      })
       .subscribe((status) => {
         setLive(status === "SUBSCRIBED");
+        if (status === "SUBSCRIBED") {
+          void channel.track({
+            profile_id: meId,
+            name: meName,
+            online_at: new Date().toISOString(),
+          });
+        }
       });
+    roomChannelRef.current = channel;
     return () => {
+      roomChannelRef.current = null;
+      if (roomTypingTimerRef.current) clearTimeout(roomTypingTimerRef.current);
       setLive(false);
       void api.supabase.removeChannel(channel);
     };
-  }, [api, d?.room, roomId]);
+  }, [api, d?.messages, d?.profiles, d?.room, meId, roomId]);
+
+  const allMergedMessages = useMemo(() => {
+    const byId = new Map<string, MessageRow>();
+    for (const m of d?.messages ?? []) byId.set(m.id, m);
+    for (const m of realtimeMessages) byId.set(m.id, m);
+    return [...byId.values()];
+  }, [d?.messages, realtimeMessages]);
+
+  const roomMessageById = useMemo(() => {
+    const map = new Map<string, MessageRow>();
+    for (const m of allMergedMessages) map.set(m.id, m);
+    return map;
+  }, [allMergedMessages]);
+
+  const roomReactionsByMsg = useMemo(
+    () => groupReactions(roomReactions, meId),
+    [roomReactions, meId],
+  );
 
   const mergedMessages = useMemo(() => {
-    const base = d?.messages ?? [];
-    const seen = new Set(base.map((m) => m.id));
-    const combined = [...base];
-    for (const msg of realtimeMessages) {
-      if (!seen.has(msg.id)) {
-        seen.add(msg.id);
-        combined.push(msg);
-      }
-    }
-    return combined
+    return allMergedMessages
       .filter((m) => m.channel === activeChannel)
       .sort(
         (a, b) =>
           a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
       );
-  }, [activeChannel, d?.messages, realtimeMessages]);
+  }, [activeChannel, allMergedMessages]);
 
   async function openExternalUrl(url: string | null | undefined) {
     const safe = safeHttpsUrl(url);
@@ -746,15 +899,56 @@ function RoomContent() {
     }
   }
 
+  function emitRoomTyping() {
+    if (!d) return;
+    const now = Date.now();
+    if (now - lastRoomTypingRef.current < 2000) return;
+    lastRoomTypingRef.current = now;
+    const meProfile = d.profiles.get(meId);
+    const meName = meProfile?.full_name || (meProfile ? `@${meProfile.handle}` : "Crew");
+    void roomChannelRef.current?.send({
+      type: "broadcast",
+      event: "typing",
+      payload: { user_id: meId, name: meName, channel: activeChannel },
+    });
+  }
+
   async function sendRoomMessage() {
     if (!d || !api || chatBusy) return;
     const trimmed = chatText.trim();
     if (!trimmed) return;
     setActionError(null);
+    if (editingRoomMsg) {
+      setChatBusy(true);
+      try {
+        const res = await api.rooms.messages.edit(editingRoomMsg.id, trimmed);
+        if (res.error || !res.data) throw res.error ?? new Error("Edit failed");
+        const updated = res.data as MessageRow;
+        setRealtimeMessages((prev) => {
+          const idx = prev.findIndex((m) => m.id === updated.id);
+          if (idx >= 0) {
+            const next = prev.slice();
+            next[idx] = updated;
+            return next;
+          }
+          return [...prev, updated];
+        });
+        setEditingRoomMsg(null);
+        setChatText("");
+        haptic("light");
+      } catch {
+        setActionError("Could not edit message.");
+      } finally {
+        setChatBusy(false);
+      }
+      return;
+    }
+
     const parsed = roomMessageSchema.safeParse({
       room_id: d.room.id,
       channel: activeChannel,
       body: trimmed,
+      reply_to_id: replyToMsg?.id ?? null,
     });
     if (!parsed.success) {
       setActionError(parsed.error.issues[0]?.message ?? "Write a message first.");
@@ -769,12 +963,63 @@ function RoomContent() {
         prev.some((m) => m.id === sent.id) ? prev : [...prev, sent],
       );
       setChatText("");
+      setReplyToMsg(null);
+      setRoomEmojiOpen(false);
       haptic("light");
     } catch {
       setActionError("Could not send message. Check your connection and retry.");
     } finally {
       setChatBusy(false);
     }
+  }
+
+  async function toggleRoomReaction(messageId: string, emoji: string) {
+    if (!api) return;
+    const exists = roomReactions.some(
+      (r) =>
+        r.message_id === messageId &&
+        r.user_id === meId &&
+        r.emoji === emoji,
+    );
+    if (exists) {
+      setRoomReactions((prev) =>
+        prev.filter(
+          (r) =>
+            !(
+              r.message_id === messageId &&
+              r.user_id === meId &&
+              r.emoji === emoji
+            ),
+        ),
+      );
+      await api.rooms.messages.reactions.remove(messageId, emoji);
+    } else {
+      setRoomReactions((prev) => [
+        ...prev,
+        { message_id: messageId, user_id: meId, emoji },
+      ]);
+      await api.rooms.messages.reactions.add(messageId, emoji);
+    }
+  }
+
+  async function unsendRoomMessage(messageId: string) {
+    if (!api) return;
+    const res = await api.rooms.messages.remove(messageId);
+    if (res.error || !res.data) {
+      setActionError("Could not unsend this message.");
+      return;
+    }
+    const updated = res.data as MessageRow;
+    setRealtimeMessages((prev) => {
+      const idx = prev.findIndex((m) => m.id === updated.id);
+      if (idx >= 0) {
+        const next = prev.slice();
+        next[idx] = updated;
+        return next;
+      }
+      return [...prev, updated];
+    });
+    setRoomReactions((prev) => prev.filter((r) => r.message_id !== messageId));
   }
 
   async function createTask() {
@@ -969,21 +1214,35 @@ function RoomContent() {
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
                 >
-                  {roomChannels.map((ch) => (
-                    <Pill
-                      key={ch}
-                      label={channelLabels[ch]}
-                      on={activeChannel === ch}
-                      onPress={() => setActiveChannel(ch)}
-                    />
-                  ))}
+                  {roomChannels.map((ch) => {
+                    const count = allMergedMessages.filter(
+                      (m) => m.channel === ch,
+                    ).length;
+                    return (
+                      <Pill
+                        key={ch}
+                        label={`${channelLabels[ch]} (${count})`}
+                        on={activeChannel === ch}
+                        onPress={() => setActiveChannel(ch)}
+                      />
+                    );
+                  })}
                 </ScrollView>
               </View>
 
-              <View style={{ paddingHorizontal: 20, paddingBottom: 6 }}>
+              <View
+                style={{
+                  paddingHorizontal: 20,
+                  paddingBottom: 6,
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
                 <Kicker color={live ? colors.lime : colors.faint}>
                   {channelLabels[activeChannel]} · {live ? "Live" : "Connecting"}
                 </Kicker>
+                <Kicker color={colors.muted}>{presenceCount} here</Kicker>
               </View>
 
               <FlatList
@@ -992,11 +1251,12 @@ function RoomContent() {
                 keyExtractor={(item) => item.id}
                 style={{ flex: 1 }}
                 contentContainerStyle={{
-                  paddingHorizontal: 20,
+                  paddingHorizontal: 16,
                   paddingVertical: 10,
-                  gap: 10,
+                  gap: 4,
                 }}
                 keyboardShouldPersistTaps="handled"
+                onScrollToIndexFailed={() => {}}
                 onContentSizeChange={() =>
                   chatListRef.current?.scrollToEnd({ animated: false })
                 }
@@ -1005,80 +1265,302 @@ function RoomContent() {
                     No messages in {channelLabels[activeChannel]} yet. Start the thread below.
                   </Muted>
                 }
-                renderItem={({ item }) => {
+                ListFooterComponent={
+                  typingByChannel[activeChannel] ? (
+                    <Text
+                      style={{
+                        color: colors.pink,
+                        fontFamily: fonts.medium,
+                        fontSize: 12,
+                        marginTop: 6,
+                      }}
+                    >
+                      {typingByChannel[activeChannel]} is typing…
+                    </Text>
+                  ) : undefined
+                }
+                renderItem={({ item, index }) => {
+                  const prev = index > 0 ? mergedMessages[index - 1] : undefined;
+                  const showDate =
+                    !prev ||
+                    !isSameCalendarDay(prev.created_at, item.created_at);
+
                   if (item.is_system) {
                     return (
-                      <View
-                        style={{
-                          alignSelf: "center",
-                          paddingHorizontal: 14,
-                          paddingVertical: 8,
-                          borderRadius: radius.pill,
-                          backgroundColor: colors.ink,
-                          borderWidth: 1,
-                          borderColor: colors.lineFaint,
-                        }}
-                      >
-                        <Text
+                      <View>
+                        {showDate ? (
+                          <View
+                            style={{
+                              alignSelf: "center",
+                              marginVertical: 8,
+                              paddingHorizontal: 12,
+                              paddingVertical: 4,
+                              borderRadius: radius.pill,
+                              backgroundColor: "rgba(243,239,233,0.05)",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: colors.faint,
+                                fontFamily: fonts.monoBold,
+                                fontSize: 10,
+                              }}
+                            >
+                              {formatDateDivider(item.created_at)}
+                            </Text>
+                          </View>
+                        ) : null}
+                        <View
                           style={{
-                            color: colors.muted,
-                            fontFamily: fonts.mono,
-                            fontSize: 11,
-                            textAlign: "center",
+                            alignSelf: "center",
+                            paddingHorizontal: 14,
+                            paddingVertical: 8,
+                            borderRadius: radius.pill,
+                            backgroundColor: colors.ink,
+                            borderWidth: 1,
+                            borderColor: colors.lineFaint,
+                            marginVertical: 4,
                           }}
                         >
-                          {item.body}
-                        </Text>
+                          <Text
+                            style={{
+                              color: colors.muted,
+                              fontFamily: fonts.mono,
+                              fontSize: 11,
+                              textAlign: "center",
+                            }}
+                          >
+                            {item.body}
+                          </Text>
+                        </View>
                       </View>
                     );
                   }
+
                   const mine = item.sender_id === meId;
+                  const deleted = Boolean(item.deleted_at);
+                  const grouped = shouldGroupWithPrevious(prev, item);
                   const sender = d.profiles.get(item.sender_id);
+                  const senderName =
+                    sender?.full_name ||
+                    (sender?.handle ? `@${sender.handle}` : "Crew");
+                  const quoted = item.reply_to_id
+                    ? roomMessageById.get(item.reply_to_id)
+                    : undefined;
+                  const msgReactions = roomReactionsByMsg.get(item.id) ?? [];
+                  const segments = deleted
+                    ? []
+                    : parseMessageSegments(item.body);
+
                   return (
-                    <View
-                      style={{
-                        alignSelf: mine ? "flex-end" : "flex-start",
-                        maxWidth: "85%",
-                        paddingHorizontal: 15,
-                        paddingVertical: 11,
-                        borderRadius: 20,
-                        borderBottomRightRadius: mine ? 6 : 20,
-                        borderBottomLeftRadius: mine ? 20 : 6,
-                        backgroundColor: mine ? colors.bone : colors.graphite,
-                        gap: 4,
-                      }}
-                    >
-                      {!mine && sender ? (
-                        <Text
+                    <View style={{ marginTop: grouped ? 2 : 8 }}>
+                      {showDate ? (
+                        <View
                           style={{
-                            color: colors.pink,
-                            fontFamily: fonts.bold,
-                            fontSize: 11,
+                            alignSelf: "center",
+                            marginVertical: 8,
+                            paddingHorizontal: 12,
+                            paddingVertical: 4,
+                            borderRadius: radius.pill,
+                            backgroundColor: "rgba(243,239,233,0.05)",
                           }}
                         >
-                          {sender.full_name || `@${sender.handle}`}
-                        </Text>
+                          <Text
+                            style={{
+                              color: colors.faint,
+                              fontFamily: fonts.monoBold,
+                              fontSize: 10,
+                            }}
+                          >
+                            {formatDateDivider(item.created_at)}
+                          </Text>
+                        </View>
                       ) : null}
-                      <Text
-                        selectable
+
+                      {!grouped && !mine ? (
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 6,
+                            marginBottom: 4,
+                          }}
+                        >
+                          <Avatar
+                            picKey={sender?.profile_pic_key}
+                            name={senderName}
+                            size={20}
+                          />
+                          <Text
+                            style={{
+                              color: colors.pink,
+                              fontFamily: fonts.bold,
+                              fontSize: 11.5,
+                            }}
+                          >
+                            {senderName}
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      <Pressable
+                        onLongPress={() => {
+                          haptic();
+                          setActionRoomMsg(item);
+                        }}
                         style={{
-                          color: mine ? colors.void : colors.bone,
-                          fontFamily: fonts.regular,
-                          fontSize: 15,
-                          lineHeight: 21,
+                          alignSelf: mine ? "flex-end" : "flex-start",
+                          maxWidth: "85%",
+                          paddingHorizontal: 14,
+                          paddingVertical: 10,
+                          borderRadius: 20,
+                          borderBottomRightRadius: mine ? 6 : 20,
+                          borderBottomLeftRadius: mine ? 20 : 6,
+                          backgroundColor: deleted
+                            ? "transparent"
+                            : mine
+                              ? colors.bone
+                              : colors.graphite,
+                          borderWidth: deleted ? 1 : 0,
+                          borderStyle: deleted ? "dashed" : "solid",
+                          borderColor: colors.line,
+                          gap: 5,
                         }}
                       >
-                        {item.body}
-                      </Text>
-                      <Text
-                        style={{
-                          color: mine ? "rgba(14,15,14,0.55)" : colors.muted,
-                          fontFamily: fonts.regular,
-                          fontSize: 10,
-                        }}
-                      >
-                        {formatTime(item.created_at)}
-                      </Text>
+                        {quoted && !deleted ? (
+                          <View
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 6,
+                              borderRadius: 10,
+                              borderLeftWidth: 3,
+                              borderLeftColor: mine ? colors.ember : colors.pink,
+                              backgroundColor: mine
+                                ? "rgba(14,15,14,0.08)"
+                                : "rgba(14,15,14,0.35)",
+                              gap: 2,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: mine ? colors.ember : colors.pink,
+                                fontFamily: fonts.bold,
+                                fontSize: 11,
+                              }}
+                            >
+                              {quoted.sender_id === meId
+                                ? "You"
+                                : d.profiles.get(quoted.sender_id)?.full_name ||
+                                  "Crew"}
+                            </Text>
+                            <Text
+                              numberOfLines={2}
+                              style={{
+                                color: mine
+                                  ? "rgba(14,15,14,0.72)"
+                                  : colors.muted,
+                                fontFamily: fonts.regular,
+                                fontSize: 12,
+                              }}
+                            >
+                              {quoted.deleted_at
+                                ? "Message deleted"
+                                : quoted.body}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {deleted ? (
+                          <Text
+                            style={{
+                              color: colors.faint,
+                              fontStyle: "italic",
+                              fontSize: 13.5,
+                            }}
+                          >
+                            Message deleted
+                          </Text>
+                        ) : (
+                          <Text
+                            selectable
+                            style={{
+                              color: mine ? colors.void : colors.bone,
+                              fontFamily: fonts.regular,
+                              fontSize: 15,
+                              lineHeight: 21,
+                            }}
+                          >
+                            {segments.map((seg, sIdx) =>
+                              seg.type === "link" ? (
+                                <Text
+                                  key={sIdx}
+                                  style={{
+                                    textDecorationLine: "underline",
+                                    color: mine ? colors.ember : colors.pink,
+                                  }}
+                                  onPress={() =>
+                                    void Linking.openURL(seg.href).catch(
+                                      () => {},
+                                    )
+                                  }
+                                >
+                                  {seg.value}
+                                </Text>
+                              ) : (
+                                seg.value
+                              ),
+                            )}
+                          </Text>
+                        )}
+                        <Text
+                          style={{
+                            color: mine ? "rgba(14,15,14,0.55)" : colors.muted,
+                            fontFamily: fonts.regular,
+                            fontSize: 10,
+                            alignSelf: "flex-end",
+                          }}
+                        >
+                          {formatMessageTime(item.created_at)}
+                          {item.edited_at && !deleted ? " · edited" : ""}
+                        </Text>
+                      </Pressable>
+
+                      {msgReactions.length > 0 ? (
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            flexWrap: "wrap",
+                            gap: 4,
+                            marginTop: 4,
+                            justifyContent: mine ? "flex-end" : "flex-start",
+                          }}
+                        >
+                          {msgReactions.map((r) => (
+                            <Pressable
+                              key={r.emoji}
+                              onPress={() => {
+                                haptic();
+                                void toggleRoomReaction(item.id, r.emoji);
+                              }}
+                              style={{
+                                paddingHorizontal: 8,
+                                paddingVertical: 3,
+                                borderRadius: radius.pill,
+                                backgroundColor: r.mine
+                                  ? "rgba(232,82,122,0.16)"
+                                  : colors.graphite,
+                                borderWidth: 1,
+                                borderColor: r.mine ? colors.pink : colors.line,
+                              }}
+                            >
+                              <Text style={{ fontSize: 12 }}>
+                                {r.emoji}
+                                {r.count > 1 ? ` ${r.count}` : ""}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
                     </View>
                   );
                 }}
@@ -1086,56 +1568,247 @@ function RoomContent() {
 
               <View
                 style={{
-                  flexDirection: "row",
-                  alignItems: "flex-end",
-                  gap: 8,
-                  paddingHorizontal: 16,
-                  paddingTop: 10,
+                  paddingHorizontal: 14,
+                  paddingTop: 8,
                   paddingBottom: Math.max(insets.bottom, 12),
                   borderTopWidth: 1,
                   borderTopColor: colors.lineFaint,
                   backgroundColor: colors.void,
+                  gap: 8,
                 }}
               >
-                <TextInput
-                  accessibilityLabel={`Message ${channelLabels[activeChannel]}`}
-                  value={chatText}
-                  onChangeText={setChatText}
-                  multiline
-                  maxLength={4000}
-                  placeholder={`Message #${activeChannel}`}
-                  placeholderTextColor={colors.faint}
+                {replyToMsg ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      borderRadius: 14,
+                      backgroundColor: colors.graphite,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 3,
+                        alignSelf: "stretch",
+                        borderRadius: 2,
+                        backgroundColor: colors.pink,
+                      }}
+                    />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        style={{
+                          color: colors.bone,
+                          fontFamily: fonts.bold,
+                          fontSize: 12,
+                        }}
+                      >
+                        Replying to{" "}
+                        {replyToMsg.sender_id === meId
+                          ? "yourself"
+                          : d.profiles.get(replyToMsg.sender_id)?.full_name ||
+                            "Crew"}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: colors.muted,
+                          fontFamily: fonts.regular,
+                          fontSize: 12,
+                        }}
+                      >
+                        {replyToMsg.body}
+                      </Text>
+                    </View>
+                    <Pressable onPress={() => setReplyToMsg(null)}>
+                      <IconClose size={16} color={colors.muted} />
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {editingRoomMsg ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      borderRadius: 14,
+                      backgroundColor: colors.graphite,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 3,
+                        alignSelf: "stretch",
+                        borderRadius: 2,
+                        backgroundColor: colors.pink,
+                      }}
+                    />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        style={{
+                          color: colors.bone,
+                          fontFamily: fonts.bold,
+                          fontSize: 12,
+                        }}
+                      >
+                        Editing message
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: colors.muted,
+                          fontFamily: fonts.regular,
+                          fontSize: 12,
+                        }}
+                      >
+                        {editingRoomMsg.body}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => {
+                        setEditingRoomMsg(null);
+                        setChatText("");
+                      }}
+                    >
+                      <IconClose size={16} color={colors.muted} />
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                <View
                   style={{
-                    flex: 1,
-                    minHeight: 44,
-                    maxHeight: 120,
-                    paddingHorizontal: 16,
-                    paddingVertical: 11,
-                    borderRadius: 22,
-                    backgroundColor: colors.graphite,
-                    color: colors.text,
-                    fontFamily: fonts.regular,
-                    fontSize: 15,
+                    flexDirection: "row",
+                    alignItems: "flex-end",
+                    gap: 8,
                   }}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Send room message"
-                  disabled={chatBusy || !chatText.trim()}
-                  onPress={() => void sendRoomMessage()}
-                  style={({ pressed }) => ({
-                    width: 44,
-                    height: 44,
-                    borderRadius: 22,
-                    backgroundColor: chatText.trim() ? colors.ember : colors.graphite,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    opacity: pressed || chatBusy ? 0.7 : 1,
-                  })}
                 >
-                  <IconSend size={17} color={colors.white} />
-                </Pressable>
+                  <View
+                    style={{
+                      flex: 1,
+                      flexDirection: "row",
+                      alignItems: "flex-end",
+                      borderRadius: 22,
+                      backgroundColor: colors.graphite,
+                      paddingLeft: 14,
+                      paddingRight: 6,
+                    }}
+                  >
+                    <TextInput
+                      accessibilityLabel={`Message ${channelLabels[activeChannel]}`}
+                      value={chatText}
+                      onChangeText={(val) => {
+                        setChatText(val);
+                        if (!editingRoomMsg && val.trim()) emitRoomTyping();
+                      }}
+                      multiline
+                      maxLength={4000}
+                      placeholder={
+                        editingRoomMsg
+                          ? "Edit message…"
+                          : `Message #${activeChannel}`
+                      }
+                      placeholderTextColor={colors.faint}
+                      style={{
+                        flex: 1,
+                        minHeight: 44,
+                        maxHeight: 120,
+                        paddingVertical: 11,
+                        color: colors.text,
+                        fontFamily: fonts.regular,
+                        fontSize: 15,
+                      }}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose emoji"
+                      onPress={() => setRoomEmojiOpen(true)}
+                      style={{
+                        width: 34,
+                        height: 44,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <IconSmile size={19} color={colors.muted} />
+                    </Pressable>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      editingRoomMsg ? "Save edit" : "Send room message"
+                    }
+                    disabled={chatBusy || !chatText.trim()}
+                    onPress={() => void sendRoomMessage()}
+                    style={({ pressed }) => ({
+                      width: 44,
+                      height: 44,
+                      borderRadius: 22,
+                      backgroundColor: chatText.trim()
+                        ? colors.ember
+                        : colors.graphite,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: pressed || chatBusy ? 0.7 : 1,
+                    })}
+                  >
+                    {editingRoomMsg ? (
+                      <IconCheck size={18} color={colors.white} />
+                    ) : (
+                      <IconSend size={17} color={colors.white} />
+                    )}
+                  </Pressable>
+                </View>
               </View>
+
+              <EmojiPickerSheet
+                visible={roomEmojiOpen}
+                onSelect={(emoji) =>
+                  setChatText((v) => (v + emoji).slice(0, 4000))
+                }
+                onClose={() => setRoomEmojiOpen(false)}
+              />
+
+              <MessageActionSheet
+                visible={Boolean(actionRoomMsg)}
+                isMine={actionRoomMsg?.sender_id === meId}
+                isDeleted={Boolean(actionRoomMsg?.deleted_at)}
+                onReact={(emoji) => {
+                  if (actionRoomMsg) {
+                    void toggleRoomReaction(actionRoomMsg.id, emoji);
+                  }
+                }}
+                onReply={() => {
+                  if (actionRoomMsg) {
+                    setEditingRoomMsg(null);
+                    setReplyToMsg(actionRoomMsg);
+                  }
+                }}
+                onCopy={() => {
+                  if (actionRoomMsg) {
+                    void Share.share({ message: actionRoomMsg.body });
+                  }
+                }}
+                onEdit={
+                  actionRoomMsg?.sender_id === meId
+                    ? () => {
+                        setReplyToMsg(null);
+                        setEditingRoomMsg(actionRoomMsg);
+                        setChatText(actionRoomMsg.body);
+                      }
+                    : undefined
+                }
+                onDelete={
+                  actionRoomMsg?.sender_id === meId
+                    ? () => void unsendRoomMessage(actionRoomMsg.id)
+                    : undefined
+                }
+                onClose={() => setActionRoomMsg(null)}
+              />
             </KeyboardAvoidingView>
           ) : (
             <ScrollView

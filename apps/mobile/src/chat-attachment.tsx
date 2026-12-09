@@ -1,20 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  AppState,
-  Image,
-  Linking,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { AppState, Image, Linking, Pressable, Text, View } from "react-native";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
-import { File, Paths, UploadType } from "expo-file-system";
+import { File, UploadType } from "expo-file-system";
+import { formatAudioDuration, formatFileSize } from "@repo/shared";
 import type { Api } from "./session";
+import { Muted, Notice } from "./ui";
+import { chatFileLimit } from "./chat-state";
+import { IconDownload, IconPause, IconPlay } from "./icons";
+import { ImageLightboxModal } from "./chat-modals";
 import { colors, fonts } from "./theme";
-import { IconPause, IconPlay } from "./icons";
-import { randomUUID } from "expo-crypto";
-import { chatFileLimit, isVoiceNote, voiceNoteTime } from "./chat-state";
 
 export type SelectedChatFile = {
   uri: string;
@@ -23,8 +17,8 @@ export type SelectedChatFile = {
   size: number;
   assetId?: string;
   uploaded?: boolean;
-  voiceDuration?: number;
 };
+
 export function privateMediaUrl(value: string) {
   const url = new URL(value);
   if (
@@ -34,10 +28,12 @@ export function privateMediaUrl(value: string) {
     url.password ||
     url.port ||
     url.hash
-  )
+  ) {
     throw new Error("The file link is unavailable. Please try again.");
+  }
   return url.toString();
 }
+
 export async function uploadChatFile(
   api: Api,
   conversation: string,
@@ -51,10 +47,11 @@ export async function uploadChatFile(
     file.size < 1 ||
     file.size > chatFileLimit ||
     file.size !== selected.size
-  )
+  ) {
     throw new Error(
       "Choose a file up to 20 MB that is still available on this device.",
     );
+  }
   if (!selected.uploaded) {
     const create = await api.chat.attachment.create({
       conversation_id: conversation,
@@ -62,8 +59,9 @@ export async function uploadChatFile(
       content_type: selected.contentType,
       bytes: file.size,
     });
-    if (create.error || !create.data)
+    if (create.error || !create.data) {
       throw new Error("Couldn’t start sending this file. Try again.");
+    }
     selected.assetId = create.data.asset_id;
     const response = await file.upload(
       privateMediaUrl(create.data.upload_url),
@@ -76,146 +74,115 @@ export async function uploadChatFile(
           progress(Math.min(99, Math.round((100 * bytesSent) / file.size))),
       },
     );
-    if (response.status < 200 || response.status >= 300)
+    if (response.status < 200 || response.status >= 300) {
       throw new Error("The file didn’t finish uploading. Try again.");
+    }
     selected.uploaded = true;
   }
   signal.throwIfAborted();
   const complete = await api.chat.attachment.complete(selected.assetId!);
-  if (complete.error || !complete.data)
+  if (complete.error || !complete.data) {
     throw new Error(
       "Your file uploaded, but couldn’t be confirmed yet. Try again.",
     );
+  }
   progress(100);
   return complete.data.asset_id;
 }
 
-export function AudioClip({
+function AudioClip({
   url,
-  title,
   active,
   activate,
-  color,
-  durationHint = 0,
-  autoplay = false,
+  mine,
 }: {
   url: string;
-  title: string;
   active: boolean;
   activate: () => void;
-  color: string;
-  durationHint?: number;
-  autoplay?: boolean;
+  mine?: boolean;
 }) {
-  const player = useAudioPlayer(url, { updateInterval: 250 });
+  const player = useAudioPlayer(url);
   const status = useAudioPlayerStatus(player);
-  const initialPlay = useRef(autoplay);
-  const [trackWidth, setTrackWidth] = useState(0);
-  const [seekFailed, setSeekFailed] = useState(false);
-  const duration = status.duration || durationHint;
-  const current = Math.min(status.currentTime || 0, duration);
-  const progress = duration > 0 ? current / duration : 0;
 
   useEffect(() => {
-    if (!active) {
-      initialPlay.current = false;
-      player.pause();
-    } else if (
-      status.isLoaded &&
-      initialPlay.current &&
-      AppState.currentState === "active"
-    ) {
-      initialPlay.current = false;
-      player.play();
-    }
-  }, [active, player, status.isLoaded]);
+    if (!active) player.pause();
+  }, [active, player]);
+
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
-      if (state !== "active") {
-        initialPlay.current = false;
-        player.pause();
-      }
+      if (state !== "active") player.pause();
     });
     return () => sub.remove();
   }, [player]);
 
-  async function togglePlayback() {
-    setSeekFailed(false);
-    if (status.playing) {
-      player.pause();
-      return;
-    }
-    activate();
-    try {
-      if (status.didJustFinish || (duration > 0 && current >= duration))
-        await player.seekTo(0);
-      player.play();
-    } catch {
-      setSeekFailed(true);
-    }
-  }
-
-  function seek(seconds: number) {
-    setSeekFailed(false);
-    void player.seekTo(Math.max(0, Math.min(seconds, duration))).catch(() => {
-      setSeekFailed(true);
-    });
-  }
+  const duration = status.duration ?? 0;
+  const current = status.currentTime ?? 0;
+  const pct = duration > 0 ? Math.min(100, Math.max(0, (current / duration) * 100)) : 0;
 
   return (
-    <View style={styles.audio}>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        minWidth: 210,
+        paddingVertical: 6,
+        paddingHorizontal: 8,
+        borderRadius: 14,
+        backgroundColor: mine ? "rgba(14,15,14,0.1)" : "rgba(14,15,14,0.4)",
+      }}
+    >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${status.playing ? "Pause" : "Play"} ${title.toLowerCase()}`}
-        disabled={!status.isLoaded}
-        style={[styles.play, { borderColor: color }]}
-        onPress={() => void togglePlayback()}
+        accessibilityLabel={status.playing ? "Pause voice note" : "Play voice note"}
+        onPress={() => {
+          if (status.playing) player.pause();
+          else {
+            activate();
+            if (status.didJustFinish) void player.seekTo(0);
+            player.play();
+          }
+        }}
+        style={{
+          width: 36,
+          height: 36,
+          borderRadius: 18,
+          backgroundColor: colors.ember,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
       >
         {status.playing ? (
-          <IconPause color={color} />
+          <IconPause size={14} color="#fff" />
         ) : (
-          <IconPlay color={color} />
+          <IconPlay size={14} color="#fff" />
         )}
       </Pressable>
-      <View style={styles.details}>
-        <Text style={[styles.label, { color }]}>{title}</Text>
-        <Pressable
-          accessibilityRole="adjustable"
-          accessibilityLabel={`${title} playback position`}
-          accessibilityValue={{
-            text: `${voiceNoteTime(current)} of ${voiceNoteTime(duration)}`,
+      <View style={{ flex: 1, gap: 5 }}>
+        <View
+          style={{
+            height: 4,
+            borderRadius: 2,
+            backgroundColor: mine ? "rgba(14,15,14,0.18)" : "rgba(243,239,233,0.18)",
+            overflow: "hidden",
           }}
-          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-          onAccessibilityAction={({ nativeEvent }) => {
-            if (status.isLoaded)
-              seek(
-                current + (nativeEvent.actionName === "increment" ? 10 : -10),
-              );
-          }}
-          disabled={!status.isLoaded || duration <= 0}
-          hitSlop={{ top: 6, bottom: 6 }}
-          onLayout={({ nativeEvent }) =>
-            setTrackWidth(nativeEvent.layout.width)
-          }
-          onPress={({ nativeEvent }) => {
-            if (trackWidth > 0)
-              seek((nativeEvent.locationX / trackWidth) * duration);
-          }}
-          style={styles.seek}
         >
           <View
-            pointerEvents="none"
-            style={[styles.track, { backgroundColor: color }]}
-          >
-            <View style={[styles.trackFill, { width: `${progress * 100}%` }]} />
-          </View>
-        </Pressable>
-        <Text style={[styles.duration, { color }]}>
-          {seekFailed || status.error
-            ? "Audio couldn’t play"
-            : status.isLoaded
-              ? `${voiceNoteTime(current)} / ${voiceNoteTime(duration)}`
-              : "Loading audio…"}
+            style={{
+              width: `${pct}%`,
+              height: "100%",
+              backgroundColor: mine ? colors.ember : colors.pink,
+            }}
+          />
+        </View>
+        <Text
+          style={{
+            fontFamily: fonts.mono,
+            fontSize: 10.5,
+            color: mine ? "rgba(14,15,14,0.65)" : colors.muted,
+          }}
+        >
+          {formatAudioDuration(current)} / {formatAudioDuration(duration)}
         </Text>
       </View>
     </View>
@@ -224,18 +191,16 @@ export function AudioClip({
 
 export function ChatAttachment({
   id,
-  body,
-  mine,
   api,
   activeAudio,
   onAudio,
+  mine,
 }: {
   id: string;
-  body: string;
-  mine: boolean;
   api: Api;
   activeAudio: string | null;
   onAudio: (id: string) => void;
+  mine?: boolean;
 }) {
   const [value, setValue] = useState<{
     url: string;
@@ -245,20 +210,7 @@ export function ChatAttachment({
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
-  const [audioUri, setAudioUri] = useState<string | null>(null);
-  const [audioLoading, setAudioLoading] = useState(false);
-  const mounted = useRef(false);
-  const audioFile = useRef<File | null>(null);
-  const color = mine ? colors.void : colors.bone;
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      const file = audioFile.current;
-      if (file?.exists) file.delete();
-    };
-  }, []);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -266,8 +218,16 @@ export function ChatAttachment({
       .download(id)
       .then((reply) => {
         if (!active) return;
-        if (reply.error || !reply.data) throw new Error();
-        setValue({ ...reply.data, url: privateMediaUrl(reply.data.url) });
+        if (reply.error || !reply.data) {
+          setError("Couldn’t load this attachment.");
+          return;
+        }
+        try {
+          setError(null);
+          setValue({ ...reply.data, url: privateMediaUrl(reply.data.url) });
+        } catch {
+          setError("This attachment is unavailable.");
+        }
       })
       .catch(() => {
         if (active) setError("Couldn’t load this attachment.");
@@ -277,157 +237,126 @@ export function ChatAttachment({
     };
   }, [api, id, retry]);
 
-  async function fetchLink() {
-    const reply = await api.chat.attachment.download(id);
-    if (reply.error || !reply.data) throw new Error();
-    return privateMediaUrl(reply.data.url);
-  }
-
-  async function loadAudio() {
-    if (!value || audioFile.current) return;
-    onAudio(id);
+  const refresh = useCallback(() => {
     setError(null);
-    setAudioLoading(true);
-    const extension =
-      value.name.match(/\.(m4a|mp4|mp3|aac|wav|webm|ogg)$/i)?.[0] ?? "";
-    const file = new File(
-      Paths.cache,
-      `chat-audio-${randomUUID()}${extension}`,
-    );
-    audioFile.current = file;
-    try {
-      await File.downloadFileAsync(await fetchLink(), file);
-      if (!mounted.current) return;
-      if (!file.size || file.size !== value.bytes) throw new Error();
-      setAudioUri(file.uri);
-    } catch {
-      if (mounted.current) setError("Couldn’t load audio. Tap Play to retry.");
-    } finally {
-      if (!mounted.current || !file.size || file.size !== value.bytes) {
-        if (file.exists) file.delete();
-        audioFile.current = null;
-      }
-      if (mounted.current) setAudioLoading(false);
-    }
+    setRetry((x) => x + 1);
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(refresh, 240_000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  if (error) {
+    return <Notice message={error} retry={refresh} />;
   }
 
-  const audio = value?.content_type.startsWith("audio/");
-  const voice = !!value && audio && isVoiceNote(value.name);
-  const title = voice ? "Voice note" : "Audio";
-  const caption =
-    !(voice && (body === value?.name || body === "Voice note")) &&
-    body !== value?.name &&
-    !isVoiceNote(body);
+  if (!value) {
+    return <Muted>Loading attachment…</Muted>;
+  }
 
-  return (
-    <View style={styles.attachment}>
-      {caption ? (
-        <Text style={[styles.caption, { color }]} selectable>
-          {body}
-        </Text>
-      ) : null}
-      {value?.content_type.startsWith("image/") ? (
-        <Image
-          source={{ uri: value.url }}
-          accessibilityLabel={value.name}
-          style={styles.image}
-          resizeMode="contain"
-          onError={() => setError("Image didn’t load.")}
-        />
-      ) : null}
-      {audio ? (
-        audioUri ? (
-          <AudioClip
-            url={audioUri}
-            title={title}
-            color={color}
-            active={activeAudio === id}
-            activate={() => onAudio(id)}
-            autoplay
+  if (value.content_type.startsWith("image/")) {
+    return (
+      <View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`View image ${value.name}`}
+          onPress={() => setLightboxOpen(true)}
+        >
+          <Image
+            source={{ uri: value.url }}
+            accessibilityLabel={value.name}
+            style={{
+              width: 240,
+              maxWidth: "100%",
+              height: 210,
+              borderRadius: 12,
+              backgroundColor: colors.void,
+            }}
+            resizeMode="cover"
+            onError={() => setError("Image didn’t load. Try again.")}
           />
-        ) : (
-          <View style={styles.audio}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Play ${title.toLowerCase()}`}
-              onPress={() => void loadAudio()}
-              disabled={audioLoading}
-              style={[styles.play, { borderColor: color }]}
-            >
-              <IconPlay color={color} />
-            </Pressable>
-            <Text style={[styles.label, { color }]}>
-              {audioLoading ? "Loading audio…" : title}
-            </Text>
-          </View>
+        </Pressable>
+        <ImageLightboxModal
+          visible={lightboxOpen}
+          url={value.url}
+          name={value.name}
+          onClose={() => setLightboxOpen(false)}
+        />
+      </View>
+    );
+  }
+
+  if (value.content_type.startsWith("audio/")) {
+    return (
+      <AudioClip
+        key={value.url}
+        url={value.url}
+        active={activeAudio === id}
+        activate={() => onAudio(id)}
+        mine={mine}
+      />
+    );
+  }
+
+  const ext = value.name.split(".").pop()?.slice(0, 5).toUpperCase() || "FILE";
+  return (
+    <Pressable
+      accessibilityRole="link"
+      onPress={() =>
+        void Linking.openURL(value.url).catch(() =>
+          setError("This device couldn’t open the file."),
         )
-      ) : value ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Open ${value.name}`}
-          style={styles.link}
-          onPress={() => {
-            setError(null);
-            void fetchLink()
-              .then((url) => Linking.openURL(url))
-              .catch(() => {
-                setError("This device couldn’t open the file.");
-              });
+      }
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        padding: 10,
+        borderRadius: 14,
+        backgroundColor: mine ? "rgba(14,15,14,0.08)" : "rgba(14,15,14,0.45)",
+      }}
+    >
+      <View
+        style={{
+          paddingHorizontal: 8,
+          paddingVertical: 6,
+          borderRadius: 8,
+          backgroundColor: mine ? "rgba(194,35,75,0.14)" : "rgba(232,82,122,0.16)",
+        }}
+      >
+        <Text
+          style={{
+            fontFamily: fonts.monoBold,
+            fontSize: 10,
+            color: mine ? colors.ember : colors.pink,
           }}
         >
-          <Text style={[styles.label, { color }]} numberOfLines={2}>
-            {value.name}
-          </Text>
-        </Pressable>
-      ) : !error ? (
-        <Text style={{ color }}>Loading attachment…</Text>
-      ) : null}
-      {error ? (
-        <Text accessibilityLiveRegion="polite" style={{ color }}>
-          {error}
+          {ext}
         </Text>
-      ) : null}
-      {error && !audio ? (
-        <Pressable
-          accessibilityRole="button"
-          style={styles.link}
-          onPress={() => {
-            setError(null);
-            setRetry((count) => count + 1);
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            fontFamily: fonts.semibold,
+            fontSize: 13,
+            color: mine ? colors.void : colors.bone,
           }}
         >
-          <Text style={[styles.label, { color }]}>Retry</Text>
-        </Pressable>
-      ) : null}
-    </View>
+          {value.name}
+        </Text>
+        <Text
+          style={{
+            fontFamily: fonts.mono,
+            fontSize: 11,
+            color: mine ? "rgba(14,15,14,0.65)" : colors.muted,
+          }}
+        >
+          {formatFileSize(value.bytes)}
+        </Text>
+      </View>
+      <IconDownload size={16} color={mine ? colors.void : colors.bone} />
+    </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  attachment: { gap: 6 },
-  caption: { fontSize: 15, lineHeight: 21 },
-  audio: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    width: 208,
-    maxWidth: "100%",
-    paddingVertical: 2,
-  },
-  play: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  details: { flex: 1, minWidth: 0 },
-  label: { fontFamily: fonts.semibold, fontSize: 14 },
-  duration: { fontFamily: fonts.mono, fontSize: 11 },
-  seek: { height: 25, justifyContent: "center" },
-  track: { height: 3, borderRadius: 2, overflow: "hidden" },
-  trackFill: { height: 3, backgroundColor: colors.pink },
-  image: { width: 240, maxWidth: "100%", height: 220, borderRadius: 12 },
-  link: { minHeight: 40, justifyContent: "center" },
-});

@@ -53,6 +53,10 @@ export function appCspDirectives(
     "frame-src": [
       "https://www.youtube-nocookie.com",
       "https://player.vimeo.com",
+      "https://drive.google.com",
+      "https://docs.google.com",
+      "https://w.soundcloud.com",
+      "https://www.loom.com",
     ],
     // Clerk and our UI use runtime inline style attributes/CSS-in-JS.
     "style-src": ["'self'", "'unsafe-inline'"],

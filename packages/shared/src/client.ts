@@ -7,10 +7,13 @@ import {
   noticeInquirySchema,
   eventSchema,
   filmDraftSchema,
+  messageEditSchema,
+  messageReactionSchema,
   messageSchema,
   profileInputSchema,
   projectNoticeSchema,
   roomAssetSchema,
+  roomMessageEditSchema,
   roomMessageSchema,
   roomPhaseSchema,
   roomScriptNoteSchema,
@@ -147,9 +150,6 @@ export function createArcenrayClient(supabase: SupabaseClient<Database>) {
           p_exclude_ids: ids,
         });
       },
-      // Restored 2026-11-21: the film-feedback RPCs still exist in production
-      // and apps/web loop depends on both. Removing them (e4e6c7c) broke the
-      // web type check; retire these together with the web loop UI, not alone.
       feedback: (filmId: string, preference: "more" | "less") => {
         if (preference !== "more" && preference !== "less")
           throw new Error("Invalid preference");
@@ -218,6 +218,58 @@ export function createArcenrayClient(supabase: SupabaseClient<Database>) {
           if (existing.data) return existing;
         }
         return reply;
+      },
+      edit(messageId: string, body: string) {
+        const parsed = messageEditSchema.parse({ message_id: messageId, body });
+        return supabase.rpc("edit_chat_message", {
+          p_message_id: parsed.message_id,
+          p_body: parsed.body,
+        });
+      },
+      remove(messageId: string) {
+        return supabase.rpc("delete_chat_message", {
+          p_message_id: uuidSchema.parse(messageId),
+        });
+      },
+      unreadCounts: () => supabase.rpc("get_chat_unread_counts"),
+      reactions: {
+        list: (messageIds: string[]) => {
+          const ids = uuidSchema.array().max(500).parse(messageIds);
+          if (!ids.length) {
+            return Promise.resolve({ data: [], error: null });
+          }
+          return supabase
+            .from("message_reactions")
+            .select("*")
+            .in("message_id", ids);
+        },
+        async add(messageId: string, emoji: string) {
+          const parsed = messageReactionSchema.parse({
+            message_id: messageId,
+            emoji,
+          });
+          return supabase
+            .from("message_reactions")
+            .insert({
+              message_id: parsed.message_id,
+              user_id: await userId(),
+              emoji: parsed.emoji,
+            })
+            .select()
+            .single();
+        },
+        async remove(messageId: string, emoji: string) {
+          const parsed = messageReactionSchema.parse({
+            message_id: messageId,
+            emoji,
+          });
+          return supabase
+            .from("message_reactions")
+            .delete()
+            .eq("message_id", parsed.message_id)
+            .eq("user_id", await userId())
+            .eq("emoji", parsed.emoji);
+        },
       },
     },
     credits: {
@@ -471,6 +523,60 @@ export function createArcenrayClient(supabase: SupabaseClient<Database>) {
             })
             .select()
             .single();
+        },
+        edit(messageId: string, body: string) {
+          const parsed = roomMessageEditSchema.parse({
+            message_id: messageId,
+            body,
+          });
+          return supabase.rpc("edit_room_message", {
+            p_message_id: parsed.message_id,
+            p_body: parsed.body,
+          });
+        },
+        remove(messageId: string) {
+          return supabase.rpc("delete_room_message", {
+            p_message_id: uuidSchema.parse(messageId),
+          });
+        },
+        reactions: {
+          list: (messageIds: string[]) => {
+            const ids = uuidSchema.array().max(500).parse(messageIds);
+            if (!ids.length) {
+              return Promise.resolve({ data: [], error: null });
+            }
+            return supabase
+              .from("room_message_reactions")
+              .select("*")
+              .in("message_id", ids);
+          },
+          async add(messageId: string, emoji: string) {
+            const parsed = messageReactionSchema.parse({
+              message_id: messageId,
+              emoji,
+            });
+            return supabase
+              .from("room_message_reactions")
+              .insert({
+                message_id: parsed.message_id,
+                user_id: await userId(),
+                emoji: parsed.emoji,
+              })
+              .select()
+              .single();
+          },
+          async remove(messageId: string, emoji: string) {
+            const parsed = messageReactionSchema.parse({
+              message_id: messageId,
+              emoji,
+            });
+            return supabase
+              .from("room_message_reactions")
+              .delete()
+              .eq("message_id", parsed.message_id)
+              .eq("user_id", await userId())
+              .eq("emoji", parsed.emoji);
+          },
         },
       },
       tasks: {

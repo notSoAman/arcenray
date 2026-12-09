@@ -359,6 +359,43 @@ export type Database = {
           },
         ]
       }
+      message_reactions: {
+        Row: {
+          created_at: string
+          emoji: string
+          message_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          emoji: string
+          message_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          emoji?: string
+          message_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_reactions_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_reactions_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       messages: {
         Row: {
           attachment_id: string | null
@@ -366,8 +403,11 @@ export type Database = {
           client_id: string
           conversation_id: string
           created_at: string
+          deleted_at: string | null
+          edited_at: string | null
           film_id: string | null
           id: string
+          reply_to_id: string | null
           sender_id: string
         }
         ComputedFields: never
@@ -377,8 +417,11 @@ export type Database = {
           client_id?: string
           conversation_id: string
           created_at?: string
+          deleted_at?: string | null
+          edited_at?: string | null
           film_id?: string | null
           id?: string
+          reply_to_id?: string | null
           sender_id: string
         }
         Update: {
@@ -387,8 +430,11 @@ export type Database = {
           client_id?: string
           conversation_id?: string
           created_at?: string
+          deleted_at?: string | null
+          edited_at?: string | null
           film_id?: string | null
           id?: string
+          reply_to_id?: string | null
           sender_id?: string
         }
         Relationships: [
@@ -850,13 +896,53 @@ export type Database = {
           },
         ]
       }
+      room_message_reactions: {
+        Row: {
+          created_at: string
+          emoji: string
+          message_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          emoji: string
+          message_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          emoji?: string
+          message_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_message_reactions_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "room_messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_message_reactions_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       room_messages: {
         Row: {
           body: string
           channel: string
           created_at: string
+          deleted_at: string | null
+          edited_at: string | null
           id: string
           is_system: boolean
+          reply_to_id: string | null
           room_id: string
           sender_id: string
         }
@@ -865,8 +951,11 @@ export type Database = {
           body: string
           channel?: string
           created_at?: string
+          deleted_at?: string | null
+          edited_at?: string | null
           id?: string
           is_system?: boolean
+          reply_to_id?: string | null
           room_id: string
           sender_id: string
         }
@@ -874,8 +963,11 @@ export type Database = {
           body?: string
           channel?: string
           created_at?: string
+          deleted_at?: string | null
+          edited_at?: string | null
           id?: string
           is_system?: boolean
+          reply_to_id?: string | null
           room_id?: string
           sender_id?: string
         }
@@ -1473,6 +1565,22 @@ export type Database = {
           peer_last_read_at: string
         }[]
       }
+      delete_chat_message: {
+        Args: { p_message_id: string }
+        Returns: Database["public"]["Tables"]["messages"]["Row"]
+      }
+      delete_room_message: {
+        Args: { p_message_id: string }
+        Returns: Database["public"]["Tables"]["room_messages"]["Row"]
+      }
+      edit_chat_message: {
+        Args: { p_body: string; p_message_id: string }
+        Returns: Database["public"]["Tables"]["messages"]["Row"]
+      }
+      edit_room_message: {
+        Args: { p_body: string; p_message_id: string }
+        Returns: Database["public"]["Tables"]["room_messages"]["Row"]
+      }
       get_chat_summaries: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -1481,8 +1589,11 @@ export type Database = {
           client_id: string
           conversation_id: string
           created_at: string
+          deleted_at: string | null
+          edited_at: string | null
           film_id: string | null
           id: string
+          reply_to_id: string | null
           sender_id: string
         }[]
         SetofOptions: {
@@ -1491,6 +1602,13 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      get_chat_unread_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          conversation_id: string
+          unread_count: number
+        }[]
       }
       get_film_publication: { Args: { p_film: string }; Returns: Json }
       get_loop_feed: {

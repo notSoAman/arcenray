@@ -15,7 +15,7 @@ const nextConfig = {
           {
             key: "Permissions-Policy",
             value:
-              'camera=(), microphone=(), geolocation=(), fullscreen=(self "https://www.youtube-nocookie.com" "https://player.vimeo.com")',
+              'camera=(), microphone=(), geolocation=(), fullscreen=(self "https://www.youtube-nocookie.com" "https://player.vimeo.com" "https://drive.google.com" "https://www.loom.com")',
           },
         ],
       },

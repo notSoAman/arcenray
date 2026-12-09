@@ -113,6 +113,19 @@ export const messageSchema = z
     client_id: uuidSchema.optional(),
     attachment_id: uuidSchema.nullable().optional(),
     film_id: uuidSchema.nullable().optional(),
+    reply_to_id: uuidSchema.nullable().optional(),
+  })
+  .strict();
+export const messageEditSchema = z
+  .object({
+    message_id: uuidSchema,
+    body: z.string().trim().min(1).max(5000),
+  })
+  .strict();
+export const messageReactionSchema = z
+  .object({
+    message_id: uuidSchema,
+    emoji: z.string().trim().min(1).max(16),
   })
   .strict();
 export const eventSchema = z
@@ -326,6 +339,13 @@ export const roomMessageSchema = z
   .object({
     room_id: uuidSchema,
     channel: z.enum(roomChannels).default("general"),
+    body: z.string().trim().min(1).max(4000),
+    reply_to_id: uuidSchema.nullable().optional(),
+  })
+  .strict();
+export const roomMessageEditSchema = z
+  .object({
+    message_id: uuidSchema,
     body: z.string().trim().min(1).max(4000),
   })
   .strict();

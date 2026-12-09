@@ -23,6 +23,10 @@ test("service policy permits data/realtime/direct media upload and legal player 
   ]);
   assert.ok(policy["frame-src"].includes("https://www.youtube-nocookie.com"));
   assert.ok(policy["frame-src"].includes("https://player.vimeo.com"));
+  assert.ok(policy["frame-src"].includes("https://drive.google.com"));
+  assert.ok(policy["frame-src"].includes("https://docs.google.com"));
+  assert.ok(policy["frame-src"].includes("https://w.soundcloud.com"));
+  assert.ok(policy["frame-src"].includes("https://www.loom.com"));
   assert.deepEqual(policy["frame-ancestors"], ["'none'"]);
   assert.deepEqual(policy["object-src"], ["'none'"]);
   assert.ok(!JSON.stringify(policy).includes("unsafe-eval"));

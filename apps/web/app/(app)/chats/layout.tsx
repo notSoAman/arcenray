@@ -15,5 +15,9 @@ export default async function ChatsLayout({
   const { supabase, user } = await getViewer();
   if (!user) redirect("/sign-in?next=%2Fchats");
   const chats = await loadChats(supabase, user.id);
-  return <ChatsShell list={<ChatList chats={chats} />}>{children}</ChatsShell>;
+  return (
+    <ChatsShell list={<ChatList chats={chats} me={user.id} />}>
+      {children}
+    </ChatsShell>
+  );
 }

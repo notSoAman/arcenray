@@ -1,4 +1,4 @@
-import Svg, { Path, Circle, type SvgProps } from "react-native-svg";
+import Svg, { Path, Circle, Rect, type SvgProps } from "react-native-svg";
 
 /** Exact stroke paths from the accepted web icons (apps/web/components/icons.tsx). */
 export function TabIcon({
@@ -303,5 +303,79 @@ export const IconSmile = (props: IconProps) => (
   <Base {...props}>
     <Circle cx={12} cy={12} r={9} />
     <Path d="M8 14a4.5 4.5 0 0 0 8 0M9 9h.01M15 9h.01" />
+  </Base>
+);
+
+export const IconReply = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Path d="M9 14 4 9l5-5" />
+    <Path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5V20" />
+  </Base>
+);
+
+export const IconPaperclip = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Path d="m21.4 11.1-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5" />
+  </Base>
+);
+
+export const IconImage = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Rect x={3.5} y={4.5} width={17} height={15} rx={2.5} />
+    <Circle cx={9} cy={9.5} r={1.5} />
+    <Path d="m20.5 15.5-5-5L5 20" />
+  </Base>
+);
+
+export const IconFile = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z" />
+    <Path d="M14 3.5v5h5M8.5 13h7M8.5 16.5h4.5" />
+  </Base>
+);
+
+export const IconTrash = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Path d="M4 7h16M9.5 4h5M10 11v6M14 11v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.4h7A1.5 1.5 0 0 0 17 20l1-13" />
+  </Base>
+);
+
+export const IconEdit = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Path d="M12 20h8M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+  </Base>
+);
+
+export const IconCopy = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Rect x={9} y={9} width={11} height={11} rx={2} />
+    <Path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5V4.5A1.5 1.5 0 0 1 4 3h9a1.5 1.5 0 0 1 1.5 1.5V6" />
+  </Base>
+);
+
+export const IconMore = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color} fill={color} strokeWidth={0}>
+    <Circle cx={5.5} cy={12} r={1.6} />
+    <Circle cx={12} cy={12} r={1.6} />
+    <Circle cx={18.5} cy={12} r={1.6} />
+  </Base>
+);
+
+export const IconArrowDown = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Path d="M12 5v14M6 13l6 6 6-6" />
+  </Base>
+);
+
+export const IconDownload = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
+  </Base>
+);
+
+export const IconFilm = ({ size = 18, color = "currentColor" }: IconProps) => (
+  <Base size={size} color={color}>
+    <Rect x={3.5} y={5} width={17} height={14} rx={2} />
+    <Path d="M7.5 5v14M16.5 5v14M3.5 9.5h4M3.5 14.5h4M16.5 9.5h4M16.5 14.5h4" />
   </Base>
 );

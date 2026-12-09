@@ -1,18 +1,15 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pressable, RefreshControl, Text, TextInput, View } from "react-native";
+import { router, useFocusEffect } from "expo-router";
 import {
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import { router } from "expo-router";
-import { useChatActivity, useChatActivityActions } from "../../src/chat-activity";
-import { chatPreview, isUnreadChat } from "../../src/chat-state";
+  chatMessagePreview,
+  formatChatListTime,
+} from "@repo/shared";
 import { Gate, useSession } from "../../src/session";
+import { useChatActivityActions } from "../../src/chat-activity";
 import { Avatar } from "../../src/visuals";
-import { IconCheck, IconCheckDouble, IconSearch } from "../../src/icons";
+import { IconPlus, IconSearch } from "../../src/icons";
+import { NewChatModal } from "../../src/chat-modals";
 import {
   Screen,
   PageTitle,
@@ -28,6 +25,7 @@ import { colors, fonts, radius } from "../../src/theme";
 
 type ChatRow = {
   conversation_id: string;
+  last_read_at: string;
   profile?: {
     id: string;
     full_name: string;
@@ -38,97 +36,153 @@ type ChatRow = {
     body: string;
     sender_id: string;
     created_at: string;
-    attachment_id: string | null;
+    attachment_id?: string | null;
+    film_id?: string | null;
+    deleted_at?: string | null;
   } | null;
-  /** My own last message carries a delivery tick in the preview line. */
-  mine: boolean;
-  /** The peer's read receipt has reached my last message (double tick). */
-  seen: boolean;
   unread: boolean;
+  unreadCount: number;
 };
-
-function when(value: string | null | undefined) {
-  if (!value) return "";
-  const date = new Date(value);
-  const now = new Date();
-  if (date.toDateString() === now.toDateString())
-    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return date.toLocaleDateString([], { month: "short", day: "numeric" });
-}
 
 function Chats() {
   const { api, me } = useSession();
-  const meId = me!.id;
+  const { refresh: refreshActivity } = useChatActivityActions();
   const [filter, setFilter] = useState("");
+  const [tab, setTab] = useState<"all" | "unread">("all");
   const [refreshing, setRefreshing] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
 
-  const { snapshot, loading, error } = useChatActivity();
-  const { refresh } = useChatActivityActions();
-  const memberKey =
-    snapshot?.receipts
-      .map((row) => row.conversation_id)
-      .sort()
-      .join(",") ?? "";
-  const loadProfiles = useCallback(async () => {
-    if (!memberKey) return new Map<string, ChatRow["profile"]>();
+  const load = useCallback(async () => {
+    const [mine, summaries, unreadRes] = await Promise.all([
+      api!.supabase
+        .from("conversation_participants")
+        .select("conversation_id,last_read_at")
+        .eq("user_id", me!.id),
+      api!.supabase.rpc("get_chat_summaries"),
+      api!.chat.unreadCounts(),
+    ]);
+    if (mine.error || summaries.error) throw mine.error ?? summaries.error;
+    const ids = (mine.data ?? []).map((x) => x.conversation_id);
+    if (!ids.length) return [];
     const others = await api!.supabase
       .from("conversation_participants")
       .select("conversation_id,user_id")
-      .in("conversation_id", memberKey.split(","))
-      .neq("user_id", meId);
+      .in("conversation_id", ids)
+      .neq("user_id", me!.id);
     if (others.error) throw others.error;
-    if (!others.data.length) return new Map<string, ChatRow["profile"]>();
-    const profiles = await api!.supabase
+    const profileRows = await api!.supabase
       .from("profiles")
       .select("id,full_name,handle,profile_pic_key")
       .in(
         "id",
-        others.data.map((row) => row.user_id),
+        (others.data ?? []).map((x) => x.user_id),
       );
-    if (profiles.error) throw profiles.error;
-    const byId = new Map(profiles.data.map((row) => [row.id, row]));
-    return new Map(
-      others.data.map((row) => [row.conversation_id, byId.get(row.user_id)]),
-    );
-  }, [api, meId, memberKey]);
-  const profiles = useResource(loadProfiles);
-  const rows = useMemo(() => {
-    const latest = new Map(
-      snapshot?.messages.map((row) => [row.conversation_id, row]),
-    );
-    const peerRead = new Map(
-      snapshot?.peerReceipts.map((row) => [
-        row.conversation_id,
-        row.last_read_at,
-      ]),
-    );
-    return (snapshot?.receipts ?? [])
-      .map((receipt): ChatRow => {
-        const id = receipt.conversation_id;
-        const last = latest.get(id);
-        const read = peerRead.get(id);
+    if (profileRows.error) throw profileRows.error;
+    const summaryRows = (summaries.data ?? []) as {
+      conversation_id: string;
+      body: string;
+      sender_id: string;
+      created_at: string;
+      attachment_id?: string | null;
+      film_id?: string | null;
+      deleted_at?: string | null;
+    }[];
+    const unreadBy = new Map<string, number>();
+    if (!unreadRes.error && Array.isArray(unreadRes.data)) {
+      for (const row of unreadRes.data) {
+        unreadBy.set(row.conversation_id, row.unread_count ?? 0);
+      }
+    }
+    return (
+      mine.data as { conversation_id: string; last_read_at: string }[]
+    )
+      .map((c) => {
+        const other = others.data?.find(
+          (x) => x.conversation_id === c.conversation_id,
+        );
+        const profile = profileRows.data?.find((p) => p.id === other?.user_id);
+        const last =
+          summaryRows.find((x) => x.conversation_id === c.conversation_id) ??
+          null;
+        const fallbackUnread = Boolean(
+          last &&
+            last.sender_id !== me!.id &&
+            !last.deleted_at &&
+            last.created_at > c.last_read_at,
+        );
+        const count = unreadBy.has(c.conversation_id)
+          ? (unreadBy.get(c.conversation_id) ?? 0)
+          : fallbackUnread
+            ? 1
+            : 0;
         return {
-          conversation_id: id,
-          profile: profiles.data?.get(id),
+          ...c,
+          profile,
           last,
-          mine: !!last && last.sender_id === meId,
-          seen: !!last && read !== undefined && read >= last.created_at,
-          unread: !!last && isUnreadChat(last, receipt.last_read_at, meId),
+          unread: count > 0,
+          unreadCount: count,
         };
       })
       .sort((a, b) =>
         (b.last?.created_at ?? "").localeCompare(a.last?.created_at ?? ""),
-      );
-  }, [meId, profiles.data, snapshot]);
-  const filtered = rows.filter((c) => {
+      ) as ChatRow[];
+  }, [api, me]);
+
+  const r = useResource(load);
+
+  // Refresh on screen focus + live Realtime updates
+  useFocusEffect(
+    useCallback(() => {
+      r.reload();
+      refreshActivity();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []),
+  );
+
+  useEffect(() => {
+    if (!api || !me) return;
+    const ch = api.supabase
+      .channel(`mobile-chat-list:${me.id}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "messages" },
+        () => r.reload(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "messages" },
+        () => r.reload(),
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "conversation_participants",
+          filter: `user_id=eq.${me.id}`,
+        },
+        () => r.reload(),
+      )
+      .subscribe();
+    return () => {
+      void api.supabase.removeChannel(ch);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, me?.id]);
+
+  const totalUnread = useMemo(
+    () => (r.data ?? []).reduce((sum, c) => sum + c.unreadCount, 0),
+    [r.data],
+  );
+
+  const filtered = (r.data ?? []).filter((c) => {
+    if (tab === "unread" && !c.unread) return false;
     const q = filter.trim().toLowerCase();
     if (!q) return true;
     return (
       (c.profile?.full_name ?? "").toLowerCase().includes(q) ||
       (c.profile?.handle ?? "").toLowerCase().includes(q) ||
-      (c.last ? chatPreview(c.last.body, c.last.attachment_id) : "")
-        .toLowerCase()
-        .includes(q)
+      (c.last?.body ?? "").toLowerCase().includes(q)
     );
   });
 
@@ -139,8 +193,8 @@ function Chats() {
           refreshing={refreshing}
           onRefresh={() => {
             setRefreshing(true);
-            if (profiles.error) profiles.reload();
-            void refresh().finally(() => setRefreshing(false));
+            r.reload();
+            setTimeout(() => setRefreshing(false), 900);
           }}
           tintColor={colors.bone}
           colors={[colors.ember]}
@@ -148,119 +202,244 @@ function Chats() {
         />
       }
     >
-      <View style={s.head}>
-        <PageTitle size={38}>Chats</PageTitle>
-        <Kicker color={colors.pink}>Private · one to one</Kicker>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        <View style={{ gap: 6 }}>
+          <PageTitle size={38}>Chats</PageTitle>
+          <Kicker color={colors.pink}>Private · one to one</Kicker>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="New conversation"
+          onPress={() => {
+            haptic();
+            setNewOpen(true);
+          }}
+          style={({ pressed }) => ({
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            backgroundColor: pressed ? colors.graphiteRaised : colors.graphite,
+            borderWidth: 1,
+            borderColor: colors.lineStrong,
+            alignItems: "center",
+            justifyContent: "center",
+          })}
+        >
+          <IconPlus size={19} color={colors.bone} />
+        </Pressable>
       </View>
 
-      <View style={s.search}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          height: 44,
+          paddingHorizontal: 16,
+          borderRadius: 22,
+          backgroundColor: colors.void,
+          borderWidth: 1,
+          borderColor: colors.line,
+        }}
+      >
         <IconSearch size={18} color={colors.faint} />
         <TextInput
           accessibilityLabel="Filter conversations"
           value={filter}
           onChangeText={setFilter}
-          placeholder="Filter conversations"
+          placeholder="Search people or messages"
           placeholderTextColor={colors.faint}
           autoCapitalize="none"
-          style={s.searchInput}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            color: colors.text,
+            fontFamily: fonts.regular,
+            fontSize: 14,
+          }}
         />
       </View>
 
-      {loading ? (
-        <View style={s.skeletons}>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        {(["all", "unread"] as const).map((key) => {
+          const active = tab === key;
+          const label =
+            key === "all"
+              ? "All"
+              : `Unread${totalUnread > 0 ? ` (${totalUnread > 99 ? "99+" : totalUnread})` : ""}`;
+          return (
+            <Pressable
+              key={key}
+              onPress={() => {
+                haptic();
+                setTab(key);
+              }}
+              style={{
+                paddingHorizontal: 14,
+                paddingVertical: 7,
+                borderRadius: radius.pill,
+                backgroundColor: active ? colors.bone : colors.graphite,
+                borderWidth: 1,
+                borderColor: active ? colors.bone : colors.line,
+              }}
+            >
+              <Text
+                style={{
+                  color: active ? colors.void : colors.bone,
+                  fontFamily: fonts.bold,
+                  fontSize: 12.5,
+                }}
+              >
+                {label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {r.loading ? (
+        <View style={{ gap: 10 }}>
           {[0, 1, 2].map((i) => (
-            <View key={i} style={s.skeleton} />
+            <View
+              key={i}
+              style={{
+                height: 76,
+                borderRadius: radius.cardSm,
+                backgroundColor: colors.graphite,
+              }}
+            />
           ))}
         </View>
       ) : null}
-      <Notice message={error} retry={() => void refresh()} />
-      <Notice message={profiles.error} retry={profiles.reload} />
+      <Notice message={r.error} retry={r.reload} />
 
-      {!loading && !error && rows.length === 0 ? (
+      {!r.loading && !r.error && (r.data?.length ?? 0) === 0 ? (
         <StatePanel
           title="No conversations yet"
-          body="Find a creative and start a conversation from their profile or a film. Messages stay private between the two of you."
+          body="Find a creative and start a conversation. Messages stay private between the two of you."
         >
           <Button
-            title="Find people"
-            onPress={() =>
-              router.push({
-                pathname: "/search",
-                params: { kind: "profile", browse: String(Date.now()) },
-              })
-            }
+            title="Start a chat"
+            onPress={() => setNewOpen(true)}
           />
         </StatePanel>
       ) : null}
 
-      {!loading && filtered.length === 0 && rows.length > 0 ? (
-        <Muted>No conversation matches “{filter}”.</Muted>
+      {!r.loading && filtered.length === 0 && (r.data?.length ?? 0) > 0 ? (
+        <Muted>
+          {tab === "unread" && !filter.trim()
+            ? "You’re all caught up."
+            : `No conversation matches “${filter}”.`}
+        </Muted>
       ) : null}
 
-      {filtered.length > 0 ? (
-        <View style={s.list}>
-          {filtered.map((c) => (
-            <Pressable
-              key={c.conversation_id}
-              accessibilityRole="link"
-              accessibilityLabel={`${c.profile?.full_name ?? "Creative"}${c.unread ? ", unread message" : ""}`}
-              onPress={() => {
-                haptic();
-                router.push({
-                  pathname: "/chat/[id]",
-                  params: { id: c.conversation_id },
-                });
-              }}
-              style={({ pressed }) => [
-                s.row,
-                pressed ? s.rowPressed : null,
-              ]}
-            >
-              <Avatar
-                picKey={c.profile?.profile_pic_key}
-                name={c.profile?.full_name ?? "Creative"}
-                size={52}
-              />
-              <View style={s.copy}>
-                <View style={s.topLine}>
+      {filtered.map((c) => (
+        <Pressable
+          key={c.conversation_id}
+          accessibilityRole="link"
+          onPress={() => {
+            haptic();
+            router.push({
+              pathname: "/chat/[id]",
+              params: { id: c.conversation_id },
+            });
+          }}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 14,
+            padding: 14,
+            borderRadius: radius.cardSm,
+            backgroundColor: pressed ? colors.graphiteRaised : colors.graphite,
+          })}
+        >
+          <Avatar
+            picKey={c.profile?.profile_pic_key}
+            name={c.profile?.full_name ?? "Creative"}
+            size={48}
+          />
+          <View style={{ flex: 1, gap: 3, minWidth: 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  flex: 1,
+                  color: colors.text,
+                  fontFamily: c.unread ? fonts.extraBold : fonts.bold,
+                  fontSize: 16,
+                }}
+              >
+                {c.profile?.full_name ?? "Creative"}
+              </Text>
+              <Text
+                style={{
+                  color: colors.faint,
+                  fontFamily: fonts.regular,
+                  fontSize: 11,
+                }}
+              >
+                {formatChatListTime(c.last?.created_at)}
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  flex: 1,
+                  color: c.unread ? colors.chead : colors.muted,
+                  fontFamily: c.unread ? fonts.medium : fonts.regular,
+                  fontSize: 13,
+                }}
+              >
+                {chatMessagePreview(c.last, me!.id)}
+              </Text>
+              {c.unread ? (
+                <View
+                  style={{
+                    minWidth: 20,
+                    height: 20,
+                    paddingHorizontal: 6,
+                    borderRadius: 10,
+                    backgroundColor: colors.ember,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
                   <Text
-                    numberOfLines={1}
-                    style={[
-                      s.name,
-                      c.unread ? s.nameUnread : s.nameRead,
-                    ]}
+                    style={{
+                      color: "#fff",
+                      fontFamily: fonts.extraBold,
+                      fontSize: 11,
+                    }}
                   >
-                    {c.profile?.full_name ?? "Creative"}
+                    {c.unreadCount > 9 ? "9+" : c.unreadCount}
                   </Text>
-                  <Text style={s.when}>{when(c.last?.created_at)}</Text>
                 </View>
-                <View style={s.previewLine}>
-                  <View style={s.previewBody}>
-                    {c.mine ? (
-                      c.seen ? (
-                        <IconCheckDouble size={13} color={colors.faint} />
-                      ) : (
-                        <IconCheck size={13} color={colors.faint} />
-                      )
-                    ) : null}
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        s.preview,
-                        c.unread ? s.previewUnread : s.previewRead,
-                      ]}
-                    >
-                      {c.last
-                        ? chatPreview(c.last.body, c.last.attachment_id)
-                        : "Start your conversation."}
-                    </Text>
-                  </View>
-                  {c.unread ? <View style={s.dot} /> : null}
-                </View>
-              </View>
-            </Pressable>
-          ))}
-        </View>
+              ) : null}
+            </View>
+          </View>
+        </Pressable>
+      ))}
+
+      {api && me ? (
+        <NewChatModal
+          visible={newOpen}
+          api={api}
+          meId={me.id}
+          onClose={() => setNewOpen(false)}
+          onOpenConversation={(conversationId) =>
+            router.push({
+              pathname: "/chat/[id]",
+              params: { id: conversationId },
+            })
+          }
+        />
       ) : null}
     </Screen>
   );
@@ -273,72 +452,3 @@ export default function Route() {
     </Gate>
   );
 }
-
-const s = StyleSheet.create({
-  head: { gap: 6 },
-  search: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    height: 44,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    backgroundColor: colors.void,
-    borderWidth: 1,
-    borderColor: colors.line,
-  },
-  searchInput: {
-    flex: 1,
-    minWidth: 0,
-    color: colors.text,
-    fontFamily: fonts.regular,
-    fontSize: 14,
-  },
-  skeletons: { gap: 10 },
-  skeleton: {
-    height: 76,
-    borderRadius: radius.cardSm,
-    backgroundColor: colors.graphite,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.line,
-  },
-  list: { gap: 10 },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    padding: 14,
-    borderRadius: radius.cardSm,
-    backgroundColor: colors.graphite,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.line,
-  },
-  rowPressed: { backgroundColor: colors.graphiteRaised },
-  copy: { flex: 1, gap: 3, minWidth: 0 },
-  topLine: { flexDirection: "row", alignItems: "center", gap: 8 },
-  name: { flex: 1, fontSize: 16 },
-  nameUnread: { color: colors.bone, fontFamily: fonts.extraBold },
-  nameRead: { color: colors.text, fontFamily: fonts.bold },
-  when: {
-    color: colors.faint,
-    fontFamily: fonts.regular,
-    fontSize: 11,
-  },
-  previewLine: { flexDirection: "row", alignItems: "center", gap: 8 },
-  previewBody: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    minWidth: 0,
-  },
-  preview: { flex: 1, minWidth: 0, fontSize: 13.5 },
-  previewUnread: { color: colors.chead, fontFamily: fonts.medium },
-  previewRead: { color: colors.muted, fontFamily: fonts.regular },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: colors.ember,
-  },
-});
