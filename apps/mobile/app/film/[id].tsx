@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Pressable, Share, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { uuidSchema } from "@repo/shared";
@@ -31,8 +31,8 @@ import {
   useResource,
   useAction,
   haptic,
-  IconButton,
 } from "../../src/ui";
+import { FilmStoryShareModal } from "../../src/film-story-share";
 import { colors, fonts, radius } from "../../src/theme";
 
 type CreditRow = {
@@ -109,6 +109,7 @@ export default function FilmScreen() {
   const [reason, setReason] = useState("");
   const [reported, setReported] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const a = useAction();
   const [likedState, setLikedState] = useState<boolean | null>(null);
   const [savedState, setSavedState] = useState<boolean | null>(null);
@@ -228,22 +229,7 @@ export default function FilmScreen() {
     : null;
 
   return (
-    <DetailScreen
-      title="Film"
-      right={
-        d ? (
-          <IconButton
-            label="Share film"
-            onPress={() =>
-              void Share.share({
-                message: `${d.film.title} — https://arcenray.com/films/${d.film.id}`,
-              })
-            }
-            icon={<IconShare size={17} color={colors.bone} />}
-          />
-        ) : undefined
-      }
-    >
+    <DetailScreen title="Film">
       {r.loading ? (
         <View style={{ gap: 16 }}>
           <View
@@ -419,7 +405,14 @@ export default function FilmScreen() {
             </View>
           ) : null}
 
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              gap: 8,
+            }}
+          >
             <ActionChip
               label={likedOn ? "Liked" : "Like"}
               on={likedOn}
@@ -485,6 +478,12 @@ export default function FilmScreen() {
                     ).catch(() => {});
                 })
               }
+            />
+            <ActionChip
+              label="Share"
+              on={false}
+              icon={<IconShare size={17} color={colors.bone} />}
+              onPress={() => setShareOpen(true)}
             />
           </View>
 
@@ -671,6 +670,25 @@ export default function FilmScreen() {
           }
         />
       </Sheet>
+      {d ? (
+        <FilmStoryShareModal
+          visible={shareOpen}
+          onClose={() => setShareOpen(false)}
+          film={{
+            id: d.film.id,
+            title: d.film.title,
+            genres: d.film.genres,
+            durationSeconds: d.film.duration_seconds,
+            language: d.film.language,
+            locationCity: d.film.location_city,
+            publishedAt: d.film.published_at,
+            posterKey: d.film.poster_key,
+            creatorName: d.creator?.full_name ?? null,
+            creatorHandle: d.creator?.handle ?? null,
+            creatorPicKey: d.creator?.profile_pic_key ?? null,
+          }}
+        />
+      ) : null}
       <Notice message={a.error} />
     </DetailScreen>
   );

@@ -20,6 +20,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     updates: release.updates,
     plugins: [
       ...(config.plugins ?? []),
+      "expo-sharing",
       [
         "expo-notifications",
         {
