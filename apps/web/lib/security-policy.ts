@@ -38,6 +38,8 @@ export function appCspDirectives(
       "data:",
       "blob:",
       "https://*.r2.cloudflarestorage.com",
+      "https://static.klipy.com",
+      "https://*.giphy.com",
       ...(media ? [media] : []),
     ],
     "media-src": [

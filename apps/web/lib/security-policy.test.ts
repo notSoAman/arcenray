@@ -21,6 +21,10 @@ test("service policy permits data/realtime/direct media upload and legal player 
     "https://*.r2.cloudflarestorage.com",
     "https://cdn.arcenray.com",
   ]);
+  assert.ok(policy["img-src"].includes("https://static.klipy.com"));
+  assert.ok(policy["img-src"].includes("https://*.giphy.com"));
+  assert.ok(!policy["connect-src"].includes("https://static.klipy.com"));
+  assert.ok(!policy["connect-src"].includes("https://*.giphy.com"));
   assert.ok(policy["frame-src"].includes("https://www.youtube-nocookie.com"));
   assert.ok(policy["frame-src"].includes("https://player.vimeo.com"));
   assert.ok(policy["frame-src"].includes("https://drive.google.com"));

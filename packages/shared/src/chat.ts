@@ -1,3 +1,5 @@
+import { getArcenraySticker } from "./stickers.ts";
+
 export const CHAT_QUICK_REACTIONS = [
   "❤️",
   "🔥",
@@ -357,6 +359,50 @@ export function isReadByPeer(
   return peerLastReadAt >= msg.created_at;
 }
 
+export const EXPRESSIVE_MEDIA_URL_REGEX =
+  /^https:\/\/(static\.klipy\.com|(media[0-4]?|i)\.giphy\.com)\/[^\s<>"]+$/;
+
+export function isAllowedExpressiveMediaUrl(
+  raw: string | null | undefined,
+): raw is string {
+  if (!raw || raw.length > 500) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || u.username || u.password) return false;
+    return EXPRESSIVE_MEDIA_URL_REGEX.test(raw);
+  } catch {
+    return false;
+  }
+}
+
+export const GIF_QUICK_CATEGORIES = [
+  "Trending",
+  "Cinema",
+  "Laugh",
+  "Applause",
+  "Mind Blown",
+  "Love",
+  "Vibes",
+  "Celebrate",
+] as const;
+
+export type GifSearchItem = {
+  id: string;
+  title: string;
+  url: string;
+  preview_url: string;
+  width: number;
+  height: number;
+  provider: "klipy" | "giphy";
+};
+
+export type GifSearchResponse = {
+  provider: "klipy" | "giphy" | null;
+  configured: boolean;
+  items: GifSearchItem[];
+  has_next: boolean;
+};
+
 export function chatMessagePreview(
   msg:
     | {
@@ -364,6 +410,8 @@ export function chatMessagePreview(
         sender_id: string;
         attachment_id?: string | null;
         film_id?: string | null;
+        media_kind?: string | null;
+        sticker_id?: string | null;
         deleted_at?: string | null;
       }
     | null
@@ -373,6 +421,11 @@ export function chatMessagePreview(
   if (!msg) return "Say hello";
   const prefix = msg.sender_id === meId ? "You: " : "";
   if (msg.deleted_at) return `${prefix}Message deleted`;
+  if (msg.media_kind === "gif") return `${prefix}🎞️ GIF`;
+  if (msg.media_kind === "sticker") {
+    const label = getArcenraySticker(msg.sticker_id)?.label;
+    return `${prefix}✨ ${label || "Sticker"}`;
+  }
   const trimmed = msg.body.trim();
   if (msg.film_id && (!trimmed || trimmed === "Shared a film")) {
     return `${prefix}🎬 Shared a film`;

@@ -407,8 +407,11 @@ export type Database = {
           edited_at: string | null
           film_id: string | null
           id: string
+          media_kind: string | null
+          media_url: string | null
           reply_to_id: string | null
           sender_id: string
+          sticker_id: string | null
         }
         ComputedFields: never
         Insert: {
@@ -421,8 +424,11 @@ export type Database = {
           edited_at?: string | null
           film_id?: string | null
           id?: string
+          media_kind?: string | null
+          media_url?: string | null
           reply_to_id?: string | null
           sender_id: string
+          sticker_id?: string | null
         }
         Update: {
           attachment_id?: string | null
@@ -434,8 +440,11 @@ export type Database = {
           edited_at?: string | null
           film_id?: string | null
           id?: string
+          media_kind?: string | null
+          media_url?: string | null
           reply_to_id?: string | null
           sender_id?: string
+          sticker_id?: string | null
         }
         Relationships: [
           {
@@ -942,9 +951,12 @@ export type Database = {
           edited_at: string | null
           id: string
           is_system: boolean
+          media_kind: string | null
+          media_url: string | null
           reply_to_id: string | null
           room_id: string
           sender_id: string
+          sticker_id: string | null
         }
         ComputedFields: never
         Insert: {
@@ -955,9 +967,12 @@ export type Database = {
           edited_at?: string | null
           id?: string
           is_system?: boolean
+          media_kind?: string | null
+          media_url?: string | null
           reply_to_id?: string | null
           room_id: string
           sender_id: string
+          sticker_id?: string | null
         }
         Update: {
           body?: string
@@ -967,9 +982,12 @@ export type Database = {
           edited_at?: string | null
           id?: string
           is_system?: boolean
+          media_kind?: string | null
+          media_url?: string | null
           reply_to_id?: string | null
           room_id?: string
           sender_id?: string
+          sticker_id?: string | null
         }
         Relationships: [
           {

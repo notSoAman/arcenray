@@ -14,10 +14,13 @@ import {
   buildIcsInvite,
   buildJitsiRoomUrl,
   CHAT_QUICK_REACTIONS,
+  countStandaloneEmojis,
   detectMeetingProvider,
   formatDateDivider,
   formatMessageTime,
+  getArcenraySticker,
   groupReactions,
+  isAllowedExpressiveMediaUrl,
   isSameCalendarDay,
   parseMessageSegments,
   parseRoomMediaUrl,
@@ -27,9 +30,12 @@ import {
   shouldGroupWithPrevious,
   type ChatReactionRow,
   type Database,
+  type GifSearchItem,
   type ShootWeather,
 } from "@repo/shared";
+import { ArcenraySticker } from "../../../../components/chat/arcenray-sticker";
 import { EmojiPicker } from "../../../../components/chat/emoji-picker";
+import { ExpressivePicker } from "../../../../components/chat/expressive-picker";
 import {
   IconCheck,
   IconClose,
@@ -328,6 +334,10 @@ export function RoomWorkspaceClient({
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
   const [roomReactionPickerId, setRoomReactionPickerId] = useState<string | null>(null);
   const [roomEmojiOpen, setRoomEmojiOpen] = useState(false);
+  const [roomGifLightbox, setRoomGifLightbox] = useState<{
+    url: string;
+    title: string;
+  } | null>(null);
   const [copiedRoomId, setCopiedRoomId] = useState<string | null>(null);
   const [typingByChannel, setTypingByChannel] = useState<Record<string, string>>({});
   const [realtimeState, setRealtimeState] = useState<
@@ -942,6 +952,39 @@ export function RoomWorkspaceClient({
       setRoomEmojiOpen(false);
     } catch (err) {
       setChatError(errorText(err, "Could not send message."));
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
+  async function sendRoomExpressive(payload: {
+    media_kind: "gif" | "sticker";
+    media_url?: string | null;
+    sticker_id?: string | null;
+    body: string;
+  }) {
+    if (chatBusy || editingRoomMsg) return;
+    setChatBusy(true);
+    setChatError("");
+    setRoomEmojiOpen(false);
+    try {
+      const { data, error } = await browserApi().rooms.messages.send({
+        room_id: room.id,
+        channel: activeChannel,
+        body: payload.body,
+        reply_to_id: replyToMsg?.id ?? null,
+        media_kind: payload.media_kind,
+        media_url: payload.media_url ?? null,
+        sticker_id: payload.sticker_id ?? null,
+      });
+      if (error || !data) throw error ?? new Error("Could not send.");
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === data.id)) return prev;
+        return [...prev, data];
+      });
+      setReplyToMsg(null);
+    } catch (err) {
+      setChatError(errorText(err, "Could not send expressive media."));
     } finally {
       setChatBusy(false);
     }
@@ -2526,19 +2569,21 @@ export function RoomWorkspaceClient({
                                 </button>
                                 {mine ? (
                                   <>
-                                    <button
-                                      type="button"
-                                      className={styles.roomActionBtn}
-                                      aria-label="Edit message"
-                                      onClick={() => {
-                                        setReplyToMsg(null);
-                                        setEditingRoomMsg(msg);
-                                        setChatDraft(msg.body);
-                                        chatInputRef.current?.focus();
-                                      }}
-                                    >
-                                      <IconEdit size={14} />
-                                    </button>
+                                    {!msg.media_kind ? (
+                                      <button
+                                        type="button"
+                                        className={styles.roomActionBtn}
+                                        aria-label="Edit message"
+                                        onClick={() => {
+                                          setReplyToMsg(null);
+                                          setEditingRoomMsg(msg);
+                                          setChatDraft(msg.body);
+                                          chatInputRef.current?.focus();
+                                        }}
+                                      >
+                                        <IconEdit size={14} />
+                                      </button>
+                                    ) : null}
                                     <button
                                       type="button"
                                       className={styles.roomActionBtn}
@@ -2565,10 +2610,38 @@ export function RoomWorkspaceClient({
                               </div>
                             ) : null}
 
+                            {(() => {
+                              const jumboCount =
+                                !deleted && !msg.media_kind && !quoted
+                                  ? countStandaloneEmojis(msg.body)
+                                  : 0;
+                              const isGif =
+                                !deleted &&
+                                msg.media_kind === "gif" &&
+                                isAllowedExpressiveMediaUrl(msg.media_url);
+                              const builtInSticker =
+                                !deleted && msg.media_kind === "sticker"
+                                  ? getArcenraySticker(msg.sticker_id)
+                                  : null;
+                              const isRemoteSticker =
+                                !deleted &&
+                                msg.media_kind === "sticker" &&
+                                !builtInSticker &&
+                                isAllowedExpressiveMediaUrl(msg.media_url);
+                              const isExpressiveBubble =
+                                jumboCount > 0 ||
+                                isGif ||
+                                Boolean(builtInSticker) ||
+                                isRemoteSticker;
+
+                              return (
                             <div
                               className={styles.bubble}
                               data-mine={mine ? "true" : undefined}
                               data-deleted={deleted ? "true" : undefined}
+                              data-expressive={
+                                isExpressiveBubble ? "true" : undefined
+                              }
                             >
                               {quoted && !deleted ? (
                                 <button
@@ -2592,7 +2665,11 @@ export function RoomWorkspaceClient({
                                   <span className={styles.quoteText}>
                                     {quoted.deleted_at
                                       ? "Message deleted"
-                                      : quoted.body}
+                                      : quoted.media_kind === "gif"
+                                        ? "🎞️ GIF"
+                                        : quoted.media_kind === "sticker"
+                                          ? `✨ ${getArcenraySticker(quoted.sticker_id)?.label || "Sticker"}`
+                                          : quoted.body}
                                   </span>
                                 </button>
                               ) : null}
@@ -2601,6 +2678,49 @@ export function RoomWorkspaceClient({
                                 <span className={styles.deletedText}>
                                   Message deleted
                                 </span>
+                              ) : isGif && msg.media_url ? (
+                                <button
+                                  type="button"
+                                  className={styles.gifBtn}
+                                  aria-label="View GIF"
+                                  onClick={() =>
+                                    setRoomGifLightbox({
+                                      url: msg.media_url!,
+                                      title: msg.body || "GIF",
+                                    })
+                                  }
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={msg.media_url}
+                                    alt={msg.body || "GIF"}
+                                    className={styles.gifImg}
+                                  />
+                                  <span className={styles.gifCornerBadge}>
+                                    GIF
+                                  </span>
+                                </button>
+                              ) : builtInSticker ? (
+                                <ArcenraySticker
+                                  id={builtInSticker.id}
+                                  size={132}
+                                />
+                              ) : isRemoteSticker && msg.media_url ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={msg.media_url}
+                                  alt={msg.body || "Sticker"}
+                                  className={styles.animatedStickerImg}
+                                />
+                              ) : jumboCount > 0 ? (
+                                <div
+                                  className={styles.jumboEmoji}
+                                  style={{
+                                    fontSize: jumboCount === 1 ? 42 : 34,
+                                  }}
+                                >
+                                  {msg.body.trim()}
+                                </div>
                               ) : (
                                 <div>
                                   {segments.map((seg, sIdx) =>
@@ -2629,6 +2749,8 @@ export function RoomWorkspaceClient({
                                 {msg.edited_at && !deleted ? " · edited" : ""}
                               </span>
                             </div>
+                              );
+                            })()}
                           </div>
 
                           {confirmDeleteRoomId === msg.id ? (
@@ -2782,9 +2904,25 @@ export function RoomWorkspaceClient({
                       <IconSmile size={18} />
                     </button>
                     {roomEmojiOpen ? (
-                      <EmojiPicker
-                        onSelect={(emoji) =>
+                      <ExpressivePicker
+                        mode="composer"
+                        onSelectEmoji={(emoji) =>
                           setChatDraft((t) => (t + emoji).slice(0, 4000))
+                        }
+                        onSelectGif={(gif: GifSearchItem) =>
+                          void sendRoomExpressive({
+                            media_kind: "gif",
+                            media_url: gif.url,
+                            body: gif.title || "Sent a GIF",
+                          })
+                        }
+                        onSelectSticker={(sticker) =>
+                          void sendRoomExpressive({
+                            media_kind: "sticker",
+                            sticker_id: sticker.stickerId ?? null,
+                            media_url: sticker.mediaUrl ?? null,
+                            body: sticker.label || "Sticker",
+                          })
                         }
                         onClose={() => setRoomEmojiOpen(false)}
                       />
@@ -3168,6 +3306,29 @@ export function RoomWorkspaceClient({
               )}
             </div>
           </>
+        ) : null}
+        {roomGifLightbox ? (
+          <div
+            role="dialog"
+            aria-label="GIF preview"
+            className={styles.gifLightboxBackdrop}
+            onClick={() => setRoomGifLightbox(null)}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={roomGifLightbox.url}
+              alt={roomGifLightbox.title}
+              className={styles.gifLightboxImg}
+              onClick={(e) => e.stopPropagation()}
+            />
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => setRoomGifLightbox(null)}
+            >
+              Close
+            </button>
+          </div>
         ) : null}
       </section>
     </main>

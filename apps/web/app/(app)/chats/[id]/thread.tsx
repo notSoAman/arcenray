@@ -16,23 +16,29 @@ import {
 import {
   CHAT_QUICK_REACTIONS,
   chatChannelName,
+  countStandaloneEmojis,
   formatDateDivider,
   formatFileSize,
   formatMessageTime,
+  getArcenraySticker,
   groupReactions,
+  isAllowedExpressiveMediaUrl,
   isReadByPeer,
   isSameCalendarDay,
   mergeChatMessages,
   parseMessageSegments,
   shouldGroupWithPrevious,
   type ChatReactionRow,
+  type GifSearchItem,
 } from "@repo/shared";
+import { ArcenraySticker } from "../../../../components/chat/arcenray-sticker";
 import {
   ChatAttachment,
   VoiceRecorderBar,
   uploadChatFileWeb,
 } from "../../../../components/chat/attachment";
 import { EmojiPicker } from "../../../../components/chat/emoji-picker";
+import { ExpressivePicker } from "../../../../components/chat/expressive-picker";
 import {
   FilmPickerModal,
   type PickedFilm,
@@ -72,6 +78,9 @@ export type ThreadMessage = {
   film_id: string | null;
   attachment_id?: string | null;
   reply_to_id?: string | null;
+  media_kind?: string | null;
+  media_url?: string | null;
+  sticker_id?: string | null;
   edited_at?: string | null;
   deleted_at?: string | null;
 };
@@ -181,6 +190,10 @@ export function Thread({
   const [attachOpen, setAttachOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [filmPickerOpen, setFilmPickerOpen] = useState(false);
+  const [gifLightbox, setGifLightbox] = useState<{
+    url: string;
+    title: string;
+  } | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
   // Reply / Edit / Delete / React / Search / More menu
@@ -603,6 +616,11 @@ export function Thread({
     attachmentId: string | null = null,
     filmId: string | null = null,
     replyToId: string | null = null,
+    expressive?: {
+      media_kind: "gif" | "sticker";
+      media_url?: string | null;
+      sticker_id?: string | null;
+    },
   ) {
     nearBottom.current = true;
     setShowJumpDown(false);
@@ -617,6 +635,9 @@ export function Thread({
       film_id: filmId,
       attachment_id: attachmentId,
       reply_to_id: replyToId,
+      media_kind: expressive?.media_kind ?? null,
+      media_url: expressive?.media_url ?? null,
+      sticker_id: expressive?.sticker_id ?? null,
       status: "sending",
     };
 
@@ -643,6 +664,9 @@ export function Thread({
         attachment_id: attachmentId,
         film_id: filmId,
         reply_to_id: replyToId,
+        media_kind: expressive?.media_kind ?? null,
+        media_url: expressive?.media_url ?? null,
+        sticker_id: expressive?.sticker_id ?? null,
       });
       if (error || !data) {
         setMessages((list) =>
@@ -664,6 +688,23 @@ export function Thread({
         ),
       );
     }
+  }
+
+  function sendExpressiveMedia(payload: {
+    media_kind: "gif" | "sticker";
+    media_url?: string | null;
+    sticker_id?: string | null;
+    body: string;
+  }) {
+    if (fileBusy || recording || editingMsg) return;
+    const replyTargetId = replyTo?.id ?? null;
+    setReplyTo(null);
+    setEmojiOpen(false);
+    void send(payload.body, newId(), null, null, replyTargetId, {
+      media_kind: payload.media_kind,
+      media_url: payload.media_url ?? null,
+      sticker_id: payload.sticker_id ?? null,
+    });
   }
 
   async function submit(e?: FormEvent) {
@@ -1215,19 +1256,21 @@ export function Thread({
                           </button>
                           {mine ? (
                             <>
-                              <button
-                                type="button"
-                                className={styles.actionBtn}
-                                aria-label="Edit message"
-                                onClick={() => {
-                                  setReplyTo(null);
-                                  setEditingMsg(m);
-                                  setDraft(m.body);
-                                  textareaRef.current?.focus();
-                                }}
-                              >
-                                <IconEdit size={14} />
-                              </button>
+                              {!m.media_kind ? (
+                                <button
+                                  type="button"
+                                  className={styles.actionBtn}
+                                  aria-label="Edit message"
+                                  onClick={() => {
+                                    setReplyTo(null);
+                                    setEditingMsg(m);
+                                    setDraft(m.body);
+                                    textareaRef.current?.focus();
+                                  }}
+                                >
+                                  <IconEdit size={14} />
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className={styles.actionBtn}
@@ -1250,10 +1293,40 @@ export function Thread({
                         </div>
                       ) : null}
 
+                      {(() => {
+                        const jumboCount =
+                          !deleted &&
+                          !m.media_kind &&
+                          !m.attachment_id &&
+                          !m.film_id &&
+                          !quoted
+                            ? countStandaloneEmojis(m.body)
+                            : 0;
+                        const isGif =
+                          !deleted &&
+                          m.media_kind === "gif" &&
+                          isAllowedExpressiveMediaUrl(m.media_url);
+                        const builtInSticker =
+                          !deleted && m.media_kind === "sticker"
+                            ? getArcenraySticker(m.sticker_id)
+                            : null;
+                        const isRemoteSticker =
+                          !deleted &&
+                          m.media_kind === "sticker" &&
+                          !builtInSticker &&
+                          isAllowedExpressiveMediaUrl(m.media_url);
+                        const isExpressiveBubble =
+                          jumboCount > 0 ||
+                          isGif ||
+                          Boolean(builtInSticker) ||
+                          isRemoteSticker;
+
+                        return (
                       <div
                         className={styles.bubble}
                         data-mine={mine ? "true" : undefined}
                         data-deleted={deleted ? "true" : undefined}
+                        data-expressive={isExpressiveBubble ? "true" : undefined}
                         data-grouped-prev={groupedWithPrev ? "true" : undefined}
                         data-grouped-next={groupedWithNext ? "true" : undefined}
                       >
@@ -1270,7 +1343,11 @@ export function Thread({
                             <span className={styles.quoteText}>
                               {quoted.deleted_at
                                 ? "Message deleted"
-                                : quoted.body}
+                                : quoted.media_kind === "gif"
+                                  ? "🎞️ GIF"
+                                  : quoted.media_kind === "sticker"
+                                    ? `✨ ${getArcenraySticker(quoted.sticker_id)?.label || "Sticker"}`
+                                    : quoted.body}
                             </span>
                           </button>
                         ) : null}
@@ -1279,6 +1356,42 @@ export function Thread({
                           <span className={styles.deletedText}>
                             Message deleted
                           </span>
+                        ) : isGif && m.media_url ? (
+                          <button
+                            type="button"
+                            className={styles.gifBtn}
+                            aria-label="View GIF"
+                            onClick={() =>
+                              setGifLightbox({
+                                url: m.media_url!,
+                                title: m.body || "GIF",
+                              })
+                            }
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={m.media_url}
+                              alt={m.body || "GIF"}
+                              className={styles.gifImg}
+                            />
+                            <span className={styles.gifCornerBadge}>GIF</span>
+                          </button>
+                        ) : builtInSticker ? (
+                          <ArcenraySticker id={builtInSticker.id} size={136} />
+                        ) : isRemoteSticker && m.media_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={m.media_url}
+                            alt={m.body || "Sticker"}
+                            className={styles.animatedStickerImg}
+                          />
+                        ) : jumboCount > 0 ? (
+                          <div
+                            className={styles.jumboEmoji}
+                            style={{ fontSize: jumboCount === 1 ? 42 : 34 }}
+                          >
+                            {m.body.trim()}
+                          </div>
                         ) : (
                           <div className={styles.bodyText}>
                             {segments.map((seg, sIdx) =>
@@ -1360,6 +1473,8 @@ export function Thread({
                           ) : null}
                         </div>
                       </div>
+                        );
+                      })()}
                     </div>
 
                     {confirmDeleteId === m.id ? (
@@ -1707,9 +1822,25 @@ export function Thread({
                     <IconSmile size={18} />
                   </button>
                   {emojiOpen ? (
-                    <EmojiPicker
-                      onSelect={(emoji) =>
+                    <ExpressivePicker
+                      mode="composer"
+                      onSelectEmoji={(emoji) =>
                         setDraft((t) => (t + emoji).slice(0, 5000))
+                      }
+                      onSelectGif={(gif: GifSearchItem) =>
+                        sendExpressiveMedia({
+                          media_kind: "gif",
+                          media_url: gif.url,
+                          body: gif.title || "Sent a GIF",
+                        })
+                      }
+                      onSelectSticker={(sticker) =>
+                        sendExpressiveMedia({
+                          media_kind: "sticker",
+                          sticker_id: sticker.stickerId ?? null,
+                          media_url: sticker.mediaUrl ?? null,
+                          body: sticker.label || "Sticker",
+                        })
                       }
                       onClose={() => setEmojiOpen(false)}
                     />
@@ -1770,6 +1901,30 @@ export function Thread({
           }}
           onClose={() => setFilmPickerOpen(false)}
         />
+      ) : null}
+
+      {gifLightbox ? (
+        <div
+          role="dialog"
+          aria-label="GIF preview"
+          className={styles.gifLightboxBackdrop}
+          onClick={() => setGifLightbox(null)}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={gifLightbox.url}
+            alt={gifLightbox.title}
+            className={styles.gifLightboxImg}
+            onClick={(e) => e.stopPropagation()}
+          />
+          <button
+            type="button"
+            className={styles.btnGhost}
+            onClick={() => setGifLightbox(null)}
+          >
+            Close
+          </button>
+        </div>
       ) : null}
     </section>
   );

@@ -29,11 +29,14 @@ import {
 } from "expo-audio";
 import {
   chatChannelName,
+  countStandaloneEmojis,
   formatAudioDuration,
   formatDateDivider,
   formatFileSize,
   formatMessageTime,
+  getArcenraySticker,
   groupReactions,
+  isAllowedExpressiveMediaUrl,
   isReadByPeer,
   isSameCalendarDay,
   mergeChatMessages,
@@ -42,6 +45,7 @@ import {
   uuidSchema,
   type ChatReactionRow,
   type Database,
+  type GifSearchItem,
 } from "@repo/shared";
 import { Gate, useSession } from "../../src/session";
 import { useChatActivityActions } from "../../src/chat-activity";
@@ -79,14 +83,16 @@ import {
   chatFileLimit,
   chatFileType,
 } from "../../src/chat-state";
+import { ArcenraySticker } from "../../src/arcenray-sticker";
 import {
   ChatAttachment,
   uploadChatFile,
   type SelectedChatFile,
 } from "../../src/chat-attachment";
 import {
-  EmojiPickerSheet,
+  ExpressivePickerSheet,
   FilmPickerModal,
+  ImageLightboxModal,
   MessageActionSheet,
   type PickedFilmMobile,
 } from "../../src/chat-modals";
@@ -137,6 +143,11 @@ function Thread() {
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editingMsg, setEditingMsg] = useState<Message | null>(null);
   const [actionMsg, setActionMsg] = useState<Local | null>(null);
+  const [reactingMsgId, setReactingMsgId] = useState<string | null>(null);
+  const [gifLightbox, setGifLightbox] = useState<{
+    url: string;
+    title: string;
+  } | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -687,6 +698,11 @@ function Thread() {
     clientId = Crypto.randomUUID(),
     filmId: string | null = null,
     replyToId: string | null = null,
+    expressive?: {
+      media_kind: "gif" | "sticker";
+      media_url?: string | null;
+      sticker_id?: string | null;
+    },
   ) {
     if (sending.current.has(clientId)) return;
     sending.current.add(clientId);
@@ -702,6 +718,9 @@ function Thread() {
       attachment_id: attachmentId,
       film_id: filmId,
       reply_to_id: replyToId,
+      media_kind: expressive?.media_kind ?? null,
+      media_url: expressive?.media_url ?? null,
+      sticker_id: expressive?.sticker_id ?? null,
       edited_at: null,
       deleted_at: null,
       created_at: new Date().toISOString(),
@@ -716,6 +735,9 @@ function Thread() {
         attachment_id: attachmentId,
         film_id: filmId,
         reply_to_id: replyToId,
+        media_kind: expressive?.media_kind ?? null,
+        media_url: expressive?.media_url ?? null,
+        sticker_id: expressive?.sticker_id ?? null,
       });
       let confirmed = reply.data;
       if (reply.error?.code === "23505") {
@@ -747,6 +769,25 @@ function Thread() {
     } finally {
       sending.current.delete(clientId);
     }
+  }
+
+  function sendExpressive(payload: {
+    media_kind: "gif" | "sticker";
+    media_url?: string | null;
+    sticker_id?: string | null;
+    body: string;
+  }) {
+    if (submitting.current || fileBusy || recording.isRecording || editingMsg) {
+      return;
+    }
+    const replyTargetId = replyTo?.id ?? null;
+    setReplyTo(null);
+    setEmojiOpen(false);
+    void send(payload.body, null, Crypto.randomUUID(), null, replyTargetId, {
+      media_kind: payload.media_kind,
+      media_url: payload.media_url ?? null,
+      sticker_id: payload.sticker_id ?? null,
+    });
   }
 
   async function submit() {
@@ -1196,6 +1237,33 @@ function Thread() {
             const isSearchHit = activeSearchId === row.id;
             const segments = deleted ? [] : parseMessageSegments(row.body);
 
+            const jumboCount =
+              !deleted &&
+              !row.media_kind &&
+              !row.attachment_id &&
+              !row.film_id &&
+              !quoted
+                ? countStandaloneEmojis(row.body)
+                : 0;
+            const isGif =
+              !deleted &&
+              row.media_kind === "gif" &&
+              isAllowedExpressiveMediaUrl(row.media_url);
+            const builtInSticker =
+              !deleted && row.media_kind === "sticker"
+                ? getArcenraySticker(row.sticker_id)
+                : null;
+            const isRemoteSticker =
+              !deleted &&
+              row.media_kind === "sticker" &&
+              !builtInSticker &&
+              isAllowedExpressiveMediaUrl(row.media_url);
+            const isExpressiveBubble =
+              jumboCount > 0 ||
+              isGif ||
+              Boolean(builtInSticker) ||
+              isRemoteSticker;
+
             return (
               <View style={{ marginTop: groupedPrev ? 2 : 8 }}>
                 {showDate ? (
@@ -1219,6 +1287,7 @@ function Thread() {
                     groupedNext &&
                       (mine ? s.mineGroupedNext : s.peerGroupedNext),
                     deleted && s.deletedBubble,
+                    isExpressiveBubble && s.expressiveBubble,
                     isSearchHit && s.searchHitBubble,
                   ]}
                 >
@@ -1245,13 +1314,59 @@ function Thread() {
                           mine && { color: "rgba(14,15,14,0.72)" },
                         ]}
                       >
-                        {quoted.deleted_at ? "Message deleted" : quoted.body}
+                        {quoted.deleted_at
+                          ? "Message deleted"
+                          : quoted.media_kind === "gif"
+                            ? "🎞️ GIF"
+                            : quoted.media_kind === "sticker"
+                              ? `✨ ${getArcenraySticker(quoted.sticker_id)?.label || "Sticker"}`
+                              : quoted.body}
                       </Text>
                     </Pressable>
                   ) : null}
 
                   {deleted ? (
                     <Text style={s.deletedText}>Message deleted</Text>
+                  ) : isGif && row.media_url ? (
+                    <Pressable
+                      onPress={() =>
+                        setGifLightbox({
+                          url: row.media_url!,
+                          title: row.body || "GIF",
+                        })
+                      }
+                      onLongPress={() => {
+                        haptic();
+                        setActionMsg(row);
+                      }}
+                      style={s.gifWrap}
+                    >
+                      <Image
+                        source={{ uri: row.media_url }}
+                        style={s.gifImg}
+                        resizeMode="cover"
+                      />
+                      <View style={s.gifBadge}>
+                        <Text style={s.gifBadgeText}>GIF</Text>
+                      </View>
+                    </Pressable>
+                  ) : builtInSticker ? (
+                    <ArcenraySticker id={builtInSticker.id} size={136} />
+                  ) : isRemoteSticker && row.media_url ? (
+                    <Image
+                      source={{ uri: row.media_url }}
+                      style={s.remoteStickerImg}
+                      resizeMode="contain"
+                    />
+                  ) : jumboCount > 0 ? (
+                    <Text
+                      style={{
+                        fontSize: jumboCount === 1 ? 42 : 34,
+                        lineHeight: jumboCount === 1 ? 48 : 40,
+                      }}
+                    >
+                      {row.body.trim()}
+                    </Text>
                   ) : (
                     <Text
                       style={[s.text, mine && { color: colors.void }]}
@@ -1330,7 +1445,10 @@ function Thread() {
                     <Text
                       style={[
                         s.time,
-                        mine && { color: "rgba(14,15,14,0.55)" },
+                        mine &&
+                          !isExpressiveBubble && {
+                            color: "rgba(14,15,14,0.55)",
+                          },
                       ]}
                     >
                       {formatMessageTime(row.created_at)}
@@ -1341,7 +1459,14 @@ function Thread() {
                       seen ? (
                         <IconCheckDouble size={13} color={colors.ember} />
                       ) : (
-                        <IconCheck size={12} color="rgba(14,15,14,0.55)" />
+                        <IconCheck
+                          size={12}
+                          color={
+                            isExpressiveBubble
+                              ? colors.muted
+                              : "rgba(14,15,14,0.55)"
+                          }
+                        />
                       )
                     ) : null}
                   </View>
@@ -1690,10 +1815,46 @@ function Thread() {
         </Pressable>
       </Modal>
 
-      <EmojiPickerSheet
+      <ExpressivePickerSheet
         visible={emojiOpen}
-        onSelect={(emoji) => setText((v) => (v + emoji).slice(0, 5000))}
+        api={api}
+        mode="composer"
+        onSelectEmoji={(emoji) => setText((v) => (v + emoji).slice(0, 5000))}
+        onSelectGif={(gif: GifSearchItem) =>
+          sendExpressive({
+            media_kind: "gif",
+            media_url: gif.url,
+            body: gif.title || "Sent a GIF",
+          })
+        }
+        onSelectSticker={(sticker) =>
+          sendExpressive({
+            media_kind: "sticker",
+            sticker_id: sticker.stickerId ?? null,
+            media_url: sticker.mediaUrl ?? null,
+            body: sticker.label || "Sticker",
+          })
+        }
         onClose={() => setEmojiOpen(false)}
+      />
+
+      <ExpressivePickerSheet
+        visible={Boolean(reactingMsgId)}
+        mode="reaction"
+        onSelectEmoji={(emoji) => {
+          if (reactingMsgId) {
+            void toggleReaction(reactingMsgId, emoji);
+            setReactingMsgId(null);
+          }
+        }}
+        onClose={() => setReactingMsgId(null)}
+      />
+
+      <ImageLightboxModal
+        visible={Boolean(gifLightbox)}
+        url={gifLightbox?.url ?? null}
+        name={gifLightbox?.title ?? "GIF"}
+        onClose={() => setGifLightbox(null)}
       />
 
       {api ? (
@@ -1715,6 +1876,11 @@ function Thread() {
         onReact={(emoji) => {
           if (actionMsg) void toggleReaction(actionMsg.id, emoji);
         }}
+        onMoreReactions={
+          actionMsg && !actionMsg.deleted_at
+            ? () => setReactingMsgId(actionMsg.id)
+            : undefined
+        }
         onReply={() => {
           if (actionMsg) {
             setEditingMsg(null);
@@ -1725,7 +1891,7 @@ function Thread() {
           if (actionMsg) void Share.share({ message: actionMsg.body });
         }}
         onEdit={
-          actionMsg?.sender_id === meId
+          actionMsg?.sender_id === meId && !actionMsg?.media_kind
             ? () => {
                 setReplyTo(null);
                 setEditingMsg(actionMsg);
@@ -1865,6 +2031,42 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderStyle: "dashed",
     borderColor: colors.line,
+  },
+  expressiveBubble: {
+    backgroundColor: "transparent",
+    borderWidth: 0,
+    paddingHorizontal: 2,
+    paddingVertical: 2,
+  },
+  gifWrap: {
+    position: "relative",
+    width: 224,
+    height: 168,
+    borderRadius: 16,
+    overflow: "hidden",
+    backgroundColor: "#141417",
+  },
+  gifImg: {
+    width: "100%",
+    height: "100%",
+  },
+  gifBadge: {
+    position: "absolute",
+    left: 8,
+    bottom: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: "rgba(10, 10, 12, 0.72)",
+  },
+  gifBadgeText: {
+    color: colors.bone,
+    fontFamily: fonts.bold,
+    fontSize: 10,
+  },
+  remoteStickerImg: {
+    width: 144,
+    height: 144,
   },
   searchHitBubble: {
     borderWidth: 1.5,

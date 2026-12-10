@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isAllowedExpressiveMediaUrl } from "./chat.ts";
 
 export const creativeRoles = [
   "director",
@@ -106,6 +107,56 @@ export const uploadSchema = z
         message: "Asset kind and MIME type disagree",
       });
   });
+const stickerIdSchema = z.string().regex(/^[a-z0-9_-]{2,48}$/);
+const expressiveUrlSchema = z
+  .string()
+  .max(500)
+  .refine(
+    (v) => isAllowedExpressiveMediaUrl(v),
+    "Unsupported expressive media URL",
+  );
+
+function validateExpressiveMedia(
+  val: {
+    media_kind?: "gif" | "sticker" | null;
+    media_url?: string | null;
+    sticker_id?: string | null;
+  },
+  ctx: z.RefinementCtx,
+) {
+  const kind = val.media_kind ?? null;
+  const url = val.media_url ?? null;
+  const sticker = val.sticker_id ?? null;
+  if (kind === null && (url !== null || sticker !== null)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["media_kind"],
+      message: "media_kind is required when attaching GIF or sticker media",
+    });
+  } else if (kind === "gif" && (!url || sticker !== null)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["media_url"],
+      message: "GIF messages require media_url and no sticker_id",
+    });
+  } else if (kind === "sticker" && Boolean(url) === Boolean(sticker)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["sticker_id"],
+      message: "Sticker messages require either sticker_id or media_url",
+    });
+  }
+}
+
+export const gifSearchSchema = z
+  .object({
+    kind: z.enum(["gif", "sticker"]).default("gif"),
+    query: z.string().trim().max(100).optional(),
+    page: z.number().int().min(1).max(10).default(1),
+    limit: z.number().int().min(1).max(30).default(24),
+  })
+  .strict();
+
 export const messageSchema = z
   .object({
     conversation_id: uuidSchema,
@@ -114,8 +165,12 @@ export const messageSchema = z
     attachment_id: uuidSchema.nullable().optional(),
     film_id: uuidSchema.nullable().optional(),
     reply_to_id: uuidSchema.nullable().optional(),
+    media_kind: z.enum(["gif", "sticker"]).nullable().optional(),
+    media_url: expressiveUrlSchema.nullable().optional(),
+    sticker_id: stickerIdSchema.nullable().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(validateExpressiveMedia);
 export const messageEditSchema = z
   .object({
     message_id: uuidSchema,
@@ -341,8 +396,12 @@ export const roomMessageSchema = z
     channel: z.enum(roomChannels).default("general"),
     body: z.string().trim().min(1).max(4000),
     reply_to_id: uuidSchema.nullable().optional(),
+    media_kind: z.enum(["gif", "sticker"]).nullable().optional(),
+    media_url: expressiveUrlSchema.nullable().optional(),
+    sticker_id: stickerIdSchema.nullable().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(validateExpressiveMedia);
 export const roomMessageEditSchema = z
   .object({
     message_id: uuidSchema,

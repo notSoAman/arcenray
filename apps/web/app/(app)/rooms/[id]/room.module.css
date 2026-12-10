@@ -986,6 +986,83 @@
   color: var(--text-faint);
 }
 
+.bubble[data-expressive="true"] {
+  background: transparent;
+  border-color: transparent;
+  padding: 2px 0 4px;
+  color: var(--bone);
+}
+
+.bubble[data-expressive="true"] .msgMeta {
+  color: var(--text-faint);
+}
+
+.jumboEmoji {
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+}
+
+.gifBtn {
+  position: relative;
+  border: 1px solid rgba(243, 239, 233, 0.12);
+  border-radius: 14px;
+  overflow: hidden;
+  padding: 0;
+  background: #141417;
+  cursor: pointer;
+  display: block;
+  max-width: 248px;
+}
+
+.gifImg {
+  display: block;
+  width: 100%;
+  max-width: 248px;
+  max-height: 240px;
+  object-fit: cover;
+}
+
+.gifCornerBadge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(10, 10, 12, 0.72);
+  color: var(--bone);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  border: 1px solid rgba(243, 239, 233, 0.16);
+}
+
+.animatedStickerImg {
+  display: block;
+  width: 140px;
+  height: 140px;
+  object-fit: contain;
+}
+
+.gifLightboxBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(8, 8, 10, 0.88);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  gap: 14px;
+}
+
+.gifLightboxImg {
+  max-width: min(560px, 92vw);
+  max-height: 76vh;
+  border-radius: 16px;
+  object-fit: contain;
+}
+
 .deletedText {
   font-style: italic;
   font-size: 13.5px;

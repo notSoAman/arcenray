@@ -13,10 +13,12 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  CHAT_EMOJI_GROUPS,
   CHAT_QUICK_REACTIONS,
   openCollaboratorConversation,
 } from "@repo/shared";
+import { ExpressivePickerSheet } from "./expressive-picker";
+
+export { ExpressivePickerSheet };
 import type { Api } from "./session";
 import { Avatar, Poster } from "./visuals";
 import {
@@ -392,83 +394,13 @@ export function EmojiPickerSheet({
   onSelect: (emoji: string) => void;
   onClose: () => void;
 }) {
-  const insets = useSafeAreaInsets();
-  const [groupId, setGroupId] = useState(CHAT_EMOJI_GROUPS[0]!.id);
-  const group =
-    CHAT_EMOJI_GROUPS.find((g) => g.id === groupId) ?? CHAT_EMOJI_GROUPS[0]!;
-
   return (
-    <Modal
+    <ExpressivePickerSheet
       visible={visible}
-      animationType="slide"
-      transparent
-      onRequestClose={onClose}
-    >
-      <Pressable style={s.backdrop} onPress={onClose}>
-        <Pressable
-          onPress={(e) => e.stopPropagation()}
-          style={[
-            s.sheet,
-            { maxHeight: "55%", paddingBottom: Math.max(insets.bottom, 18) },
-          ]}
-        >
-          <View style={s.sheetHead}>
-            <Text style={s.sheetTitle}>Emoji</Text>
-            <Pressable onPress={onClose} style={s.closeBtn}>
-              <IconClose size={18} color={colors.bone} />
-            </Pressable>
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 6, paddingBottom: 10 }}
-          >
-            {CHAT_EMOJI_GROUPS.map((g) => {
-              const active = g.id === group.id;
-              return (
-                <Pressable
-                  key={g.id}
-                  onPress={() => setGroupId(g.id)}
-                  style={[
-                    s.tabPill,
-                    active && { backgroundColor: colors.bone },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      s.tabPillText,
-                      active && { color: colors.void },
-                    ]}
-                  >
-                    {g.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          <View style={s.emojiGrid}>
-            {group.emojis.map((emoji) => (
-              <Pressable
-                key={emoji}
-                accessibilityLabel={`Insert ${emoji}`}
-                onPress={() => {
-                  haptic();
-                  onSelect(emoji);
-                }}
-                style={({ pressed }) => [
-                  s.emojiCell,
-                  pressed && { backgroundColor: colors.graphiteRaised },
-                ]}
-              >
-                <Text style={{ fontSize: 26 }}>{emoji}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+      mode="reaction"
+      onSelectEmoji={onSelect}
+      onClose={onClose}
+    />
   );
 }
 
@@ -477,6 +409,7 @@ export function MessageActionSheet({
   isMine,
   isDeleted,
   onReact,
+  onMoreReactions,
   onReply,
   onCopy,
   onEdit,
@@ -488,6 +421,7 @@ export function MessageActionSheet({
   isMine: boolean;
   isDeleted: boolean;
   onReact: (emoji: string) => void;
+  onMoreReactions?: () => void;
   onReply: () => void;
   onCopy: () => void;
   onEdit?: () => void;
@@ -531,6 +465,27 @@ export function MessageActionSheet({
                   <Text style={{ fontSize: 24 }}>{emoji}</Text>
                 </Pressable>
               ))}
+              {onMoreReactions ? (
+                <Pressable
+                  accessibilityLabel="More reactions"
+                  onPress={() => {
+                    haptic();
+                    onClose();
+                    onMoreReactions();
+                  }}
+                  style={({ pressed }) => [
+                    s.quickReactBtn,
+                    {
+                      backgroundColor: "rgba(243, 239, 233, 0.08)",
+                    },
+                    pressed && { backgroundColor: colors.graphiteRaised },
+                  ]}
+                >
+                  <Text style={{ fontSize: 20, color: colors.bone, fontWeight: "700" }}>
+                    +
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : null}
 

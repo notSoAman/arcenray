@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types.ts";
+import type { GifSearchResponse } from "./chat.ts";
 import {
+  gifSearchSchema,
   multipartCreateSchema,
   multipartSignSchema,
   noticeCommentSchema,
@@ -185,6 +187,17 @@ export function createArcenrayClient(supabase: SupabaseClient<Database>) {
             bytes: number;
           }>("chat-media", {
             body: { action: "download", asset_id: uuidSchema.parse(assetId) },
+          }),
+      },
+      gifs: {
+        search: (input: {
+          kind?: "gif" | "sticker";
+          query?: string;
+          page?: number;
+          limit?: number;
+        }) =>
+          supabase.functions.invoke<GifSearchResponse>("chat-gifs", {
+            body: gifSearchSchema.parse(input),
           }),
       },
       open: (otherUser: string) =>

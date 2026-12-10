@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -20,12 +21,15 @@ import {
   assetCategories,
   buildGoogleCalendarEventUrl,
   buildJitsiRoomUrl,
+  countStandaloneEmojis,
   detectMeetingProvider,
   fetchShootWeather,
   formatDateDivider,
   formatMessageTime,
+  getArcenraySticker,
   GOOGLE_MEET_NEW_URL,
   groupReactions,
+  isAllowedExpressiveMediaUrl,
   isSameCalendarDay,
   parseMessageSegments,
   parseRoomMediaUrl,
@@ -44,12 +48,18 @@ import {
   uuidSchema,
   type ChatReactionRow,
   type Database,
+  type GifSearchItem,
   type ShootWeather,
 } from "@repo/shared";
+import { ArcenraySticker } from "../../src/arcenray-sticker";
 import { Gate, useSession } from "../../src/session";
 import { Avatar } from "../../src/visuals";
 import { IconCheck, IconClose, IconPlus, IconSend, IconSmile } from "../../src/icons";
-import { EmojiPickerSheet, MessageActionSheet } from "../../src/chat-modals";
+import {
+  ExpressivePickerSheet,
+  ImageLightboxModal,
+  MessageActionSheet,
+} from "../../src/chat-modals";
 import {
   Busy,
   Button,
@@ -375,6 +385,13 @@ function RoomContent() {
   const [editingRoomMsg, setEditingRoomMsg] = useState<MessageRow | null>(null);
   const [actionRoomMsg, setActionRoomMsg] = useState<MessageRow | null>(null);
   const [roomEmojiOpen, setRoomEmojiOpen] = useState(false);
+  const [reactingRoomMsgId, setReactingRoomMsgId] = useState<string | null>(
+    null,
+  );
+  const [roomGifLightbox, setRoomGifLightbox] = useState<{
+    url: string;
+    title: string;
+  } | null>(null);
   const [typingByChannel, setTypingByChannel] = useState<Record<string, string>>({});
   const chatListRef = useRef<FlatList<MessageRow>>(null);
   const roomChannelRef = useRef<ReturnType<
@@ -973,6 +990,45 @@ function RoomContent() {
     }
   }
 
+  async function sendRoomExpressive(payload: {
+    media_kind: "gif" | "sticker";
+    media_url?: string | null;
+    sticker_id?: string | null;
+    body: string;
+  }) {
+    if (!d || !api || chatBusy || editingRoomMsg) return;
+    setActionError(null);
+    setRoomEmojiOpen(false);
+    const parsed = roomMessageSchema.safeParse({
+      room_id: d.room.id,
+      channel: activeChannel,
+      body: payload.body,
+      reply_to_id: replyToMsg?.id ?? null,
+      media_kind: payload.media_kind,
+      media_url: payload.media_url ?? null,
+      sticker_id: payload.sticker_id ?? null,
+    });
+    if (!parsed.success) {
+      setActionError(parsed.error.issues[0]?.message ?? "Could not send.");
+      return;
+    }
+    setChatBusy(true);
+    try {
+      const res = await api.rooms.messages.send(parsed.data);
+      if (res.error || !res.data) throw res.error ?? new Error("Send failed");
+      const sent = res.data as MessageRow;
+      setRealtimeMessages((prev) =>
+        prev.some((m) => m.id === sent.id) ? prev : [...prev, sent],
+      );
+      setReplyToMsg(null);
+      haptic("light");
+    } catch {
+      setActionError("Could not send expressive media.");
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
   async function toggleRoomReaction(messageId: string, emoji: string) {
     if (!api) return;
     const exists = roomReactions.some(
@@ -1403,6 +1459,31 @@ function RoomContent() {
                         </View>
                       ) : null}
 
+                      {(() => {
+                        const jumboCount =
+                          !deleted && !item.media_kind && !quoted
+                            ? countStandaloneEmojis(item.body)
+                            : 0;
+                        const isGif =
+                          !deleted &&
+                          item.media_kind === "gif" &&
+                          isAllowedExpressiveMediaUrl(item.media_url);
+                        const builtInSticker =
+                          !deleted && item.media_kind === "sticker"
+                            ? getArcenraySticker(item.sticker_id)
+                            : null;
+                        const isRemoteSticker =
+                          !deleted &&
+                          item.media_kind === "sticker" &&
+                          !builtInSticker &&
+                          isAllowedExpressiveMediaUrl(item.media_url);
+                        const isExpressiveBubble =
+                          jumboCount > 0 ||
+                          isGif ||
+                          Boolean(builtInSticker) ||
+                          isRemoteSticker;
+
+                        return (
                       <Pressable
                         onLongPress={() => {
                           haptic();
@@ -1411,16 +1492,17 @@ function RoomContent() {
                         style={{
                           alignSelf: mine ? "flex-end" : "flex-start",
                           maxWidth: "85%",
-                          paddingHorizontal: 14,
-                          paddingVertical: 10,
+                          paddingHorizontal: isExpressiveBubble ? 2 : 14,
+                          paddingVertical: isExpressiveBubble ? 2 : 10,
                           borderRadius: 20,
                           borderBottomRightRadius: mine ? 6 : 20,
                           borderBottomLeftRadius: mine ? 20 : 6,
-                          backgroundColor: deleted
-                            ? "transparent"
-                            : mine
-                              ? colors.bone
-                              : colors.graphite,
+                          backgroundColor:
+                            deleted || isExpressiveBubble
+                              ? "transparent"
+                              : mine
+                                ? colors.bone
+                                : colors.graphite,
                           borderWidth: deleted ? 1 : 0,
                           borderStyle: deleted ? "dashed" : "solid",
                           borderColor: colors.line,
@@ -1465,7 +1547,11 @@ function RoomContent() {
                             >
                               {quoted.deleted_at
                                 ? "Message deleted"
-                                : quoted.body}
+                                : quoted.media_kind === "gif"
+                                  ? "🎞️ GIF"
+                                  : quoted.media_kind === "sticker"
+                                    ? `✨ ${getArcenraySticker(quoted.sticker_id)?.label || "Sticker"}`
+                                    : quoted.body}
                             </Text>
                           </View>
                         ) : null}
@@ -1479,6 +1565,71 @@ function RoomContent() {
                             }}
                           >
                             Message deleted
+                          </Text>
+                        ) : isGif && item.media_url ? (
+                          <Pressable
+                            onPress={() =>
+                              setRoomGifLightbox({
+                                url: item.media_url!,
+                                title: item.body || "GIF",
+                              })
+                            }
+                            onLongPress={() => {
+                              haptic();
+                              setActionRoomMsg(item);
+                            }}
+                            style={{
+                              position: "relative",
+                              width: 220,
+                              height: 165,
+                              borderRadius: 16,
+                              overflow: "hidden",
+                              backgroundColor: "#141417",
+                            }}
+                          >
+                            <Image
+                              source={{ uri: item.media_url }}
+                              style={{ width: "100%", height: "100%" }}
+                              resizeMode="cover"
+                            />
+                            <View
+                              style={{
+                                position: "absolute",
+                                left: 8,
+                                bottom: 8,
+                                paddingHorizontal: 6,
+                                paddingVertical: 2,
+                                borderRadius: 6,
+                                backgroundColor: "rgba(10, 10, 12, 0.72)",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: colors.bone,
+                                  fontFamily: fonts.bold,
+                                  fontSize: 10,
+                                }}
+                              >
+                                GIF
+                              </Text>
+                            </View>
+                          </Pressable>
+                        ) : builtInSticker ? (
+                          <ArcenraySticker id={builtInSticker.id} size={132} />
+                        ) : isRemoteSticker && item.media_url ? (
+                          <Image
+                            source={{ uri: item.media_url }}
+                            style={{ width: 140, height: 140 }}
+                            resizeMode="contain"
+                          />
+                        ) : jumboCount > 0 ? (
+                          <Text
+                            style={{
+                              fontSize: jumboCount === 1 ? 42 : 34,
+                              lineHeight: jumboCount === 1 ? 48 : 40,
+                            }}
+                          >
+                            {item.body.trim()}
                           </Text>
                         ) : (
                           <Text
@@ -1514,7 +1665,10 @@ function RoomContent() {
                         )}
                         <Text
                           style={{
-                            color: mine ? "rgba(14,15,14,0.55)" : colors.muted,
+                            color:
+                              mine && !isExpressiveBubble
+                                ? "rgba(14,15,14,0.55)"
+                                : colors.muted,
                             fontFamily: fonts.regular,
                             fontSize: 10,
                             alignSelf: "flex-end",
@@ -1524,6 +1678,8 @@ function RoomContent() {
                           {item.edited_at && !deleted ? " · edited" : ""}
                         </Text>
                       </Pressable>
+                        );
+                      })()}
 
                       {msgReactions.length > 0 ? (
                         <View
@@ -1765,12 +1921,48 @@ function RoomContent() {
                 </View>
               </View>
 
-              <EmojiPickerSheet
+              <ExpressivePickerSheet
                 visible={roomEmojiOpen}
-                onSelect={(emoji) =>
+                api={api}
+                mode="composer"
+                onSelectEmoji={(emoji) =>
                   setChatText((v) => (v + emoji).slice(0, 4000))
                 }
+                onSelectGif={(gif: GifSearchItem) =>
+                  void sendRoomExpressive({
+                    media_kind: "gif",
+                    media_url: gif.url,
+                    body: gif.title || "Sent a GIF",
+                  })
+                }
+                onSelectSticker={(sticker) =>
+                  void sendRoomExpressive({
+                    media_kind: "sticker",
+                    sticker_id: sticker.stickerId ?? null,
+                    media_url: sticker.mediaUrl ?? null,
+                    body: sticker.label || "Sticker",
+                  })
+                }
                 onClose={() => setRoomEmojiOpen(false)}
+              />
+
+              <ExpressivePickerSheet
+                visible={Boolean(reactingRoomMsgId)}
+                mode="reaction"
+                onSelectEmoji={(emoji) => {
+                  if (reactingRoomMsgId) {
+                    void toggleRoomReaction(reactingRoomMsgId, emoji);
+                    setReactingRoomMsgId(null);
+                  }
+                }}
+                onClose={() => setReactingRoomMsgId(null)}
+              />
+
+              <ImageLightboxModal
+                visible={Boolean(roomGifLightbox)}
+                url={roomGifLightbox?.url ?? null}
+                name={roomGifLightbox?.title ?? "GIF"}
+                onClose={() => setRoomGifLightbox(null)}
               />
 
               <MessageActionSheet
@@ -1782,6 +1974,11 @@ function RoomContent() {
                     void toggleRoomReaction(actionRoomMsg.id, emoji);
                   }
                 }}
+                onMoreReactions={
+                  actionRoomMsg && !actionRoomMsg.deleted_at
+                    ? () => setReactingRoomMsgId(actionRoomMsg.id)
+                    : undefined
+                }
                 onReply={() => {
                   if (actionRoomMsg) {
                     setEditingRoomMsg(null);
@@ -1794,7 +1991,7 @@ function RoomContent() {
                   }
                 }}
                 onEdit={
-                  actionRoomMsg?.sender_id === meId
+                  actionRoomMsg?.sender_id === meId && !actionRoomMsg?.media_kind
                     ? () => {
                         setReplyToMsg(null);
                         setEditingRoomMsg(actionRoomMsg);

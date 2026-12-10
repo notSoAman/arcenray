@@ -1,18 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applySkinTone,
   chatChannelName,
   chatMessagePreview,
+  countStandaloneEmojis,
+  EMOJI_CATEGORIES,
   formatAudioDuration,
   formatDateDivider,
   formatFileSize,
+  getArcenraySticker,
   groupReactions,
+  isAllowedExpressiveMediaUrl,
   isReadByPeer,
   mergeChatMessages,
+  messageSchema,
   parseMessageSegments,
+  recordRecentEmoji,
   roomChannelName,
+  roomMessageSchema,
+  searchArcenrayStickers,
+  searchEmojis,
   shouldGroupWithPrevious,
-} from "./chat.ts";
+} from "./index.ts";
 
 test("mergeChatMessages deduplicates optimistic sends and preserves edits/deletes", () => {
   const optimistic = {
@@ -189,4 +199,111 @@ test("read receipts, previews, and channel names behave consistently", () => {
   );
   assert.equal(chatChannelName("conv-1"), "chat:conv-1");
   assert.equal(roomChannelName("room-1"), "room:room-1");
+});
+
+test("emoji catalog search, skin tones, recents, and jumbo counting", () => {
+  const totalEmojis = EMOJI_CATEGORIES.reduce(
+    (sum, cat) => sum + cat.entries.length,
+    0,
+  );
+  assert.ok(totalEmojis >= 300);
+
+  const cinemaHits = searchEmojis("cinema");
+  assert.ok(cinemaHits.some((r) => r.emoji === "🎬"));
+
+  assert.equal(applySkinTone("👏", "\u{1F3FD}"), "👏🏽");
+  assert.equal(applySkinTone("✌️", "\u{1F3FB}"), "✌🏻");
+
+  assert.deepEqual(
+    recordRecentEmoji(["🔥", "🎬", "❤️"], "🎬", 5),
+    ["🎬", "🔥", "❤️"],
+  );
+
+  assert.equal(countStandaloneEmojis("🎬"), 1);
+  assert.equal(countStandaloneEmojis("🎬 🔥"), 2);
+  assert.equal(countStandaloneEmojis("👨‍👩‍👧"), 1);
+  assert.equal(countStandaloneEmojis("🎬🔥❤️👏"), 0);
+  assert.equal(countStandaloneEmojis("123"), 0);
+  assert.equal(countStandaloneEmojis("#1"), 0);
+  assert.equal(countStandaloneEmojis("🎬 action"), 0);
+});
+
+test("expressive media URL allowlist, stickers, schemas, and previews", () => {
+  assert.equal(
+    isAllowedExpressiveMediaUrl("https://static.klipy.com/ii/demo/test.gif"),
+    true,
+  );
+  assert.equal(
+    isAllowedExpressiveMediaUrl("https://media2.giphy.com/media/abc/giphy.gif"),
+    true,
+  );
+  assert.equal(
+    isAllowedExpressiveMediaUrl("http://static.klipy.com/ii/demo/test.gif"),
+    false,
+  );
+  assert.equal(
+    isAllowedExpressiveMediaUrl("https://evil.example/test.gif"),
+    false,
+  );
+  assert.equal(
+    isAllowedExpressiveMediaUrl("https://user:pass@static.klipy.com/test.gif"),
+    false,
+  );
+
+  const action = getArcenraySticker("arc_action");
+  assert.equal(action?.label, "ACTION!");
+  assert.ok(searchArcenrayStickers("wrap", "onset").length >= 1);
+
+  assert.equal(
+    messageSchema.safeParse({
+      conversation_id: "11111111-1111-4111-8111-111111111111",
+      body: "Sent a GIF",
+      media_kind: "gif",
+      media_url: "https://static.klipy.com/ii/demo/test.gif",
+    }).success,
+    true,
+  );
+  assert.equal(
+    messageSchema.safeParse({
+      conversation_id: "11111111-1111-4111-8111-111111111111",
+      body: "Evil GIF",
+      media_kind: "gif",
+      media_url: "https://evil.example/test.gif",
+    }).success,
+    false,
+  );
+  assert.equal(
+    roomMessageSchema.safeParse({
+      room_id: "11111111-1111-4111-8111-111111111111",
+      channel: "general",
+      body: "ACTION!",
+      media_kind: "sticker",
+      sticker_id: "arc_action",
+    }).success,
+    true,
+  );
+
+  assert.equal(
+    chatMessagePreview(
+      {
+        body: "Sent a GIF",
+        sender_id: "u1",
+        media_kind: "gif",
+      },
+      "u1",
+    ),
+    "You: 🎞️ GIF",
+  );
+  assert.equal(
+    chatMessagePreview(
+      {
+        body: "ACTION!",
+        sender_id: "u2",
+        media_kind: "sticker",
+        sticker_id: "arc_action",
+      },
+      "u1",
+    ),
+    "✨ ACTION!",
+  );
 });
