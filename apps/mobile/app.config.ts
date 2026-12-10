@@ -38,6 +38,22 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         backgroundColor: "#0E0F0E",
       },
       package: release.android.package,
+      intentFilters: [
+        ...(config.android?.intentFilters ?? []),
+        {
+          action: "VIEW",
+          autoVerify: true,
+          data: [
+            { scheme: "https", host: "arcenray.com", pathPrefix: "/films/" },
+            {
+              scheme: "https",
+              host: "www.arcenray.com",
+              pathPrefix: "/films/",
+            },
+          ],
+          category: ["BROWSABLE", "DEFAULT"],
+        },
+      ],
       ...(googleServicesFile ? { googleServicesFile } : {}),
     },
     extra: {

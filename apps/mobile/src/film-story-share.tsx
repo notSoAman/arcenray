@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
+import * as Clipboard from "expo-clipboard";
 import * as Sharing from "expo-sharing";
 import { captureRef } from "react-native-view-shot";
 import { LogoMark } from "./brand";
@@ -805,6 +806,7 @@ export function FilmStoryShareModal({
         );
         return;
       }
+      await Clipboard.setStringAsync(model.filmUrl).catch(() => {});
       await Sharing.shareAsync(uri, {
         mimeType: "image/png",
         dialogTitle: `Share ${model.title}`,
@@ -992,6 +994,17 @@ export function FilmStoryShareModal({
             block
             onPress={() => void handleShareLink()}
           />
+          <Text
+            style={{
+              color: colors.faint,
+              fontFamily: fonts.regular,
+              fontSize: 11.5,
+              lineHeight: 16,
+              textAlign: "center",
+            }}
+          >
+            Film link copies automatically — paste it into a Story Link Sticker.
+          </Text>
         </View>
       </View>
     </Modal>
