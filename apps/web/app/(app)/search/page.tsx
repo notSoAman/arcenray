@@ -22,7 +22,27 @@ import { LocationInput } from "../../../components/location-input";
 import { FILM_GENRES } from "../publish/film-options";
 import styles from "./search.module.css";
 
-export const metadata: Metadata = { title: "Search" };
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<Params>;
+}): Promise<Metadata> {
+  const raw = await searchParams;
+  const hasFilters = Boolean(
+    raw.q?.trim() ||
+    raw.kind?.trim() ||
+    raw.city?.trim() ||
+    raw.role?.trim() ||
+    raw.genre?.trim(),
+  );
+  return {
+    title: "Search Films & Filmmakers",
+    description:
+      "Search independent short films, directors, editors, composers, and creative crew on Arcenray.",
+    alternates: { canonical: "/search" },
+    ...(hasFilters ? { robots: { index: false, follow: true } } : {}),
+  };
+}
 export const dynamic = "force-dynamic";
 
 const GENRES = FILM_GENRES;

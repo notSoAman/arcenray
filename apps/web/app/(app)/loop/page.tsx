@@ -6,7 +6,7 @@ import { LoopFeed } from "./loop-feed";
 import styles from "./loop.module.css";
 
 export const metadata: Metadata = {
-  title: "Discover short films",
+  title: "Loop — Discover Short Films",
   description:
     "Explore independent short films, new voices, and fresh perspectives from filmmakers on Arcenray.",
   alternates: { canonical: "/loop" },

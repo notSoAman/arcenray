@@ -13,7 +13,10 @@ import {
 import { getViewer, isSupabaseConfigured } from "../../../lib/session";
 import styles from "./watch.module.css";
 
-export const metadata: Metadata = { title: "Watching" };
+export const metadata: Metadata = {
+  title: "Watching",
+  robots: { index: false, follow: true },
+};
 export const dynamic = "force-dynamic";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

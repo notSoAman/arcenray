@@ -73,8 +73,12 @@ const getPublicContent = unstable_cache(
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const pages: MetadataRoute.Sitemap = [
     { url: siteUrl, priority: 1 },
+    { url: `${siteUrl}/home`, priority: 0.9 },
     { url: `${siteUrl}/loop`, priority: 0.9 },
-    { url: `${siteUrl}/home`, priority: 0.8 },
+    { url: `${siteUrl}/board`, priority: 0.8 },
+    { url: `${siteUrl}/search`, priority: 0.7 },
+    { url: `${siteUrl}/sign-up`, priority: 0.6 },
+    { url: `${siteUrl}/sign-in`, priority: 0.5 },
     { url: `${siteUrl}/privacy`, priority: 0.2 },
     { url: `${siteUrl}/terms`, priority: 0.2 },
   ];
@@ -87,10 +91,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       ...(film.published_at ? { lastModified: film.published_at } : {}),
       priority: 0.7,
     })),
-    ...profiles.map((profile) => ({
-      url: `${siteUrl}/u/${profile.handle}`,
-      lastModified: profile.updated_at,
-      priority: 0.5,
-    })),
+    ...profiles
+      .filter((profile) => !/^[0-9a-f]{32}$/i.test(profile.handle))
+      .map((profile) => ({
+        url: `${siteUrl}/u/${profile.handle}`,
+        lastModified: profile.updated_at,
+        priority: 0.5,
+      })),
   ];
 }

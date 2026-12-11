@@ -10,7 +10,9 @@ import styles from "./sign-in.module.css";
 
 export const metadata: Metadata = {
   title: "Sign in",
-  robots: { index: false, follow: false },
+  description:
+    "Sign in to Arcenray to watch independent short films, manage your profile, and message collaborators.",
+  alternates: { canonical: "/sign-in" },
 };
 export const dynamic = "force-dynamic";
 

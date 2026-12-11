@@ -8,7 +8,7 @@ import {
 } from "./board-client";
 
 export const metadata: Metadata = {
-  title: "Projects",
+  title: "Projects & Collaboration",
   description:
     "Find a project to join, post what you're making, and collaborate in a private room on Arcenray.",
   alternates: { canonical: "/board" },

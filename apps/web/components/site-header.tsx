@@ -9,6 +9,9 @@ export function SiteHeader() {
       <div className={styles.inner}>
         <Lockup />
         <nav aria-label="Account" className={styles.end}>
+          <Link href="/home" className={styles.textLink}>
+            Films
+          </Link>
           <Link href="/loop" className={styles.textLink}>
             Loop
           </Link>

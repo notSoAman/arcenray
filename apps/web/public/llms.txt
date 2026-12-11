@@ -1,0 +1,29 @@
+# Arcenray
+
+> Arcenray (`https://arcenray.com`) is a free, creator-first platform for independent filmmaking and music collaboration. Brand promise: "Find your people, make your art."
+
+## Core Pages
+
+- [Home](https://arcenray.com/): Platform overview and introduction to Arcenray.
+- [Watch Short Films](https://arcenray.com/home): Watch independent short films from directors, editors, and crews.
+- [Loop](https://arcenray.com/loop): Short-film hook discovery feed (up to 30-second previews).
+- [Projects & Collaboration](https://arcenray.com/board): Find a film or music project to join, post what you're making, and collaborate in private rooms.
+- [Search](https://arcenray.com/search): Search independent short films, directors, editors, composers, and creative crew.
+- [Join Arcenray](https://arcenray.com/sign-up): Create a free Arcenray account.
+- [Sign In](https://arcenray.com/sign-in): Sign in to Arcenray.
+- [Privacy Policy](https://arcenray.com/privacy): How Arcenray handles account information, creative work, and messages.
+- [Terms of Service](https://arcenray.com/terms): Terms for browsing, publishing creative work, and connecting with collaborators.
+
+## Key Facts
+
+- **Independent Short Films**: Watch native and embedded short films with full-screen playback and filmmaker credits.
+- **Multi-Role Creative Profiles**: Directors, editors, composers, writers, cinematographers, sound designers, actors, and musicians showcase their work and skills.
+- **Collaboration**: Filmmakers and musicians connect via project boards, private collaboration rooms, and direct messaging.
+- **Pricing**: Free to use with no ads or subscription paywalls.
+
+## Official Links & Contact
+
+- Website: https://arcenray.com
+- YouTube: https://www.youtube.com/@arcenray
+- GitHub: https://github.com/notSoAman/arcenray
+- Contact: office@arcenray.com

@@ -6,8 +6,10 @@ import { SetupNotice } from "../../components/setup-notice";
 import styles from "../sign-in/sign-in.module.css";
 
 export const metadata: Metadata = {
-  title: "Sign up",
-  robots: { index: false, follow: false },
+  title: "Join Arcenray",
+  description:
+    "Create a free Arcenray account to showcase your short films, list credits, and collaborate with filmmakers and musicians.",
+  alternates: { canonical: "/sign-up" },
 };
 export const dynamic = "force-dynamic";
 

@@ -1,6 +1,12 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata, Viewport } from "next";
 import { Courier_Prime, Inter_Tight } from "next/font/google";
+import {
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_TITLE_DEFAULT,
+  SITE_URL,
+} from "../lib/seo";
 import "./globals.css";
 
 // Type pairing from the accepted brand system: grotesk for headlines/body,
@@ -20,13 +26,43 @@ const courierPrime = Courier_Prime({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://arcenray.com"),
+  metadataBase: new URL(SITE_URL),
+  applicationName: SITE_NAME,
   title: {
-    default: "Arcenray — discover independent short films & filmmakers",
-    template: "%s · arcenray.",
+    default: SITE_TITLE_DEFAULT,
+    template: "%s · Arcenray",
   },
-  description:
-    "Discover independent short films, meet the filmmakers and creative crew behind them, and find collaborators for your next project.",
+  description: SITE_DESCRIPTION,
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/brand/icon-48.png", type: "image/png", sizes: "48x48" },
+      { url: "/brand/icon-96.png", type: "image/png", sizes: "96x96" },
+      { url: "/brand/icon-192.png", type: "image/png", sizes: "192x192" },
+    ],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    locale: "en_US",
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: "/brand/spectrum-hero.webp",
+        width: 1846,
+        height: 576,
+        alt: "Arcenray — Find your people, make your art",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_DESCRIPTION,
+    images: ["/brand/spectrum-hero.webp"],
+  },
 };
 
 export const viewport: Viewport = {

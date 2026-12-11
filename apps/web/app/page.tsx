@@ -5,45 +5,45 @@ import { headers } from "next/headers";
 import { LogoTile } from "../components/brand";
 import { SetupNotice } from "../components/setup-notice";
 import { SiteHeader } from "../components/site-header";
+import {
+  homeJsonLd,
+  serializeJsonLd,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_TITLE_DEFAULT,
+} from "../lib/seo";
 import { getViewer, isSupabaseConfigured } from "../lib/session";
 import styles from "./welcome.module.css";
 
 export const metadata: Metadata = {
+  title: { absolute: SITE_TITLE_DEFAULT },
+  description: SITE_DESCRIPTION,
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
-    siteName: "Arcenray",
-    locale: "en_IN",
-    title: "Arcenray — discover independent short films & filmmakers",
-    description:
-      "Discover independent short films, meet the filmmakers and creative crew behind them, and find collaborators for your next project.",
+    siteName: SITE_NAME,
+    locale: "en_US",
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_DESCRIPTION,
     url: "/",
     images: [
       {
         url: "/brand/spectrum-hero.webp",
         width: 1846,
         height: 576,
-        alt: "Arcenray — find your people, make your art",
+        alt: "Arcenray — Find your people, make your art",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Arcenray — discover independent short films & filmmakers",
-    description:
-      "Discover independent short films, meet the filmmakers and creative crew behind them, and find collaborators for your next project.",
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_DESCRIPTION,
     images: ["/brand/spectrum-hero.webp"],
   },
 };
 
 export const dynamic = "force-dynamic";
-
-const siteIdentity = {
-  "@context": "https://schema.org",
-  "@type": "WebSite",
-  name: "Arcenray",
-  url: "https://arcenray.com/",
-};
 
 export default async function WelcomePage() {
   const nonce = (await headers()).get("x-nonce") ?? undefined;
@@ -58,7 +58,7 @@ export default async function WelcomePage() {
       <script
         type="application/ld+json"
         nonce={nonce}
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(siteIdentity) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(homeJsonLd()) }}
       />
       <SiteHeader />
       <main className={styles.main}>
@@ -136,6 +136,15 @@ export default async function WelcomePage() {
           <span className="kicker">
             For the work that hasn&apos;t been discovered yet
           </span>
+          <nav aria-label="Explore">
+            <Link href="/home">Films</Link>
+            {" · "}
+            <Link href="/loop">Loop</Link>
+            {" · "}
+            <Link href="/board">Projects</Link>
+            {" · "}
+            <Link href="/search">Search</Link>
+          </nav>
           <nav aria-label="Legal">
             <Link href="/privacy">Privacy Policy</Link>
             {" · "}

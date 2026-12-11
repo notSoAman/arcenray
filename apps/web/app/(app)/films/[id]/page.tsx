@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { WideCard } from "../../../../components/film-cards";
@@ -21,6 +22,7 @@ import {
   type FilmRow,
 } from "../../../../lib/feed";
 import { personRole } from "../../../../lib/roles";
+import { filmJsonLd, serializeJsonLd } from "../../../../lib/seo";
 import { getViewer } from "../../../../lib/session";
 import styles from "./film.module.css";
 
@@ -175,9 +177,39 @@ export default async function FilmPage({
       })
     : null;
   const filmCount = creatorFilms.count ?? 0;
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const posterUrl = mediaUrl(film.poster_key);
+  const jsonLdDescription = (
+    film.synopsis ||
+    `${film.genres.join(", ") || "Independent"} short film on Arcenray.`
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
 
   return (
     <main className="app-main">
+      {film.status === "published" ? (
+        <script
+          type="application/ld+json"
+          nonce={nonce}
+          dangerouslySetInnerHTML={{
+            __html: serializeJsonLd(
+              filmJsonLd({
+                id: film.id,
+                title: film.title,
+                description: jsonLdDescription,
+                posterUrl,
+                publishedAt: film.published_at,
+                durationSeconds: film.duration_seconds,
+                genres: film.genres,
+                creatorName: creator?.full_name,
+                creatorHandle: creator?.handle,
+              }),
+            ),
+          }}
+        />
+      ) : null}
       <div className={styles.top}>
         <div className={styles.playerCol}>
           <FilmPlayer

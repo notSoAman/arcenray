@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { WideCard } from "../../../../components/film-cards";
@@ -16,6 +17,7 @@ import {
   type FeedCreator,
 } from "../../../../lib/feed";
 import { personRole } from "../../../../lib/roles";
+import { profileJsonLd, serializeJsonLd } from "../../../../lib/seo";
 import { getViewer } from "../../../../lib/session";
 import { BlockButton } from "./profile-actions";
 import styles from "./profile.module.css";
@@ -170,10 +172,34 @@ export default async function ProfilePage({
     ...(await loadProfiles(supabase, collaboratorIds)).values(),
   ].slice(0, 8);
 
-  const roles = profile.roles.map(personRole).filter(Boolean).join(" · ");
+  const roleLabels = profile.roles
+    .map(personRole)
+    .filter((r): r is string => Boolean(r));
+  const roles = roleLabels.join(" · ");
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const profileImageUrl = mediaUrl(profile.profile_pic_key);
+  const jsonLdDescription = (
+    profile.bio?.trim().replace(/\s+/g, " ") ||
+    `${profile.full_name} is a ${roleLabels.join(", ") || "creative"} on Arcenray${profile.location_city ? ` in ${profile.location_city}` : ""}. Discover their films and creative work.`
+  ).slice(0, 300);
 
   return (
     <main className="app-main">
+      <script
+        type="application/ld+json"
+        nonce={nonce}
+        dangerouslySetInnerHTML={{
+          __html: serializeJsonLd(
+            profileJsonLd({
+              handle: profile.handle,
+              fullName: profile.full_name || `@${profile.handle}`,
+              description: jsonLdDescription,
+              roles: roleLabels,
+              imageUrl: profileImageUrl,
+            }),
+          ),
+        }}
+      />
       <section className={styles.hero}>
         <div className={`${styles.banner} spectrum-hero`}>
           <span className={styles.bannerShade} aria-hidden="true" />
